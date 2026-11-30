@@ -1,0 +1,74 @@
+/* Practice-style presentation; proctoring and section access remain page-owned. */
+.exam-inline-toggle { display: none; }
+.exam-inline-map { display: grid; gap: var(--s-2); }
+#exam-workspace.is-proctored-exam .exam-workspace-header { --exam-control-height: calc(var(--s-6) + var(--s-1)); gap: var(--s-2); }
+#exam-workspace.is-proctored-exam .exam-workspace-header-actions { gap: var(--s-1); }
+#exam-workspace.is-proctored-exam .exam-workspace-chip { padding-inline: var(--s-2); gap: var(--s-1); }
+#exam-workspace.is-proctored-exam .online-practice-question-card { border-radius: var(--r); }
+#exam-workspace.is-proctored-exam .proctored-mcq-map {
+  margin: 0; padding: 0; border: 1px solid var(--forest); border-radius: var(--r-sm); background: var(--surface);
+}
+#exam-workspace.is-proctored-exam .proctored-mcq-map > summary {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--s-2);
+  min-height: var(--s-6); margin: 0; padding: var(--s-2);
+  border-radius: calc(var(--r-sm) - 1px); background: var(--forest); color: var(--on-brand); cursor: pointer;
+}
+#exam-workspace.is-proctored-exam .proctored-mcq-map[open] > summary { border-radius: calc(var(--r-sm) - 1px) calc(var(--r-sm) - 1px) 0 0; }
+#exam-workspace.is-proctored-exam .proctored-mcq-map > summary strong { color: inherit; }
+#exam-workspace.is-proctored-exam .proctored-mcq-map .online-practice-number-nav { margin: 0; padding: var(--s-3); gap: var(--s-2); }
+#exam-workspace.is-proctored-exam .proctored-mcq-map .exam-workspace-status-counts { margin: 0 var(--s-3) var(--s-3); grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--s-2); }
+#exam-workspace.is-proctored-exam .exam-workspace-status-counts > span { display: grid; grid-template-columns: auto 1fr auto; gap: var(--s-1); align-items: center; }
+#exam-workspace.is-proctored-exam .online-practice-number-nav button[aria-current] { background: var(--surface-soft); color: var(--text-body); outline: 2px solid var(--forest); outline-offset: 2px; }
+#exam-workspace.is-proctored-exam .descriptive-nav-section:has([aria-current]) > summary { background: var(--forest); color: var(--on-brand); }
+#exam-workspace.is-proctored-exam .descriptive-section-scroll { display: grid; gap: var(--s-2); }
+@media (max-width: 1023px) {
+  body:has(#exam-workspace.is-proctored-exam),
+  .vx-shell:has(#exam-workspace.is-proctored-exam),
+  .vx-main:has(#exam-workspace.is-proctored-exam),
+  .vx-page-surface:has(#exam-workspace.is-proctored-exam) { overflow: visible; }
+  #exam-workspace.is-proctored-exam .online-practice-exam-layout { display: flex; flex-direction: column; align-items: stretch; }
+  #exam-workspace.is-proctored-exam .exam-inline-navigator {
+    grid-template-columns: minmax(0, 1fr);
+    order: -1; position: sticky; top: calc(var(--exam-header-space) + var(--s-1)); z-index: 30;
+    width: 100%; padding: var(--s-1) var(--s-2); max-height: none; overflow: visible;
+  }
+  #exam-workspace.is-proctored-exam .exam-inline-navigator[data-expanded="true"] { position: static; }
+  #exam-workspace.is-proctored-exam .exam-inline-navigator[data-expanded="false"] .exam-inline-map { display: none; }
+  #exam-workspace.is-proctored-exam .exam-inline-toggle {
+    display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); width: 100%; min-height: 44px;
+    border: 1px solid var(--border); border-radius: var(--r-pill); padding: var(--s-2);
+    background: var(--surface); color: var(--text-body); font: 600 var(--fs-micro)/1.4 var(--f-body); cursor: pointer;
+  }
+  #exam-workspace.is-proctored-exam .exam-inline-toggle:hover:not(:disabled) { background: var(--surface-mist); }
+  #exam-workspace.is-proctored-exam .exam-inline-toggle:active:not(:disabled) { transform: translateY(1px); }
+  #exam-workspace.is-proctored-exam .exam-inline-toggle:focus-visible { outline: 2px solid var(--forest); outline-offset: 2px; }
+  #exam-workspace.is-proctored-exam .exam-inline-toggle:disabled { opacity: .5; cursor: not-allowed; }
+  #exam-workspace.is-proctored-exam .exam-inline-map .exam-workspace-summary { display: none; }
+  #exam-workspace.is-proctored-exam .online-practice-descriptive-paper-question { scroll-margin-top: calc(var(--exam-header-space) + 64px); }
+}
+@media (max-width: 767px) {
+  #exam-workspace.is-proctored-exam .exam-workspace-header {
+    display: grid; grid-template-columns: minmax(0,1fr) auto; --exam-control-height: var(--s-6); gap: var(--s-1); padding-block: var(--s-1); min-height: 0;
+  }
+  #exam-workspace.is-proctored-exam .exam-workspace-identity { grid-column: 1; grid-row: 1; gap: var(--s-2); }
+  #exam-workspace.is-proctored-exam .exam-workspace-identity h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-small); }
+  #exam-workspace.is-proctored-exam .exam-workspace-identity p { display: none; }
+  #exam-workspace.is-proctored-exam .exam-workspace-header-actions { grid-column: 2; grid-row: 1; }
+  #exam-workspace.is-proctored-exam .exam-workspace-header-metrics { grid-column: 1 / -1; grid-row: 2; display: flex; justify-content: center; flex-wrap: wrap; }
+  #exam-workspace.is-proctored-exam .exam-workspace-header .exam-workspace-chip.is-type { display: none; }
+  #exam-workspace.is-proctored-exam .exam-workspace-header .exam-workspace-chip {
+    display: flex; min-height: var(--s-5); height: auto; border: 0; background: transparent; color: var(--on-brand); padding: 0 var(--s-1);
+  }
+  #exam-workspace.is-proctored-exam .exam-workspace-chip strong { color: var(--on-brand); font-size: var(--fs-micro); }
+  #exam-workspace.is-proctored-exam .exam-workspace-footer { grid-template-columns: repeat(3,minmax(0,1fr)); gap: var(--s-1) var(--s-2); padding: var(--s-1) var(--s-3) calc(var(--s-1) + env(safe-area-inset-bottom)); }
+  #exam-workspace.is-proctored-exam .exam-workspace-paging { display: contents; }
+  #exam-workspace.is-proctored-exam .exam-workspace-paging > span { display: none; }
+  #exam-workspace.is-proctored-exam .exam-workspace-previous { grid-column: 1; grid-row: 1; }
+  #exam-workspace.is-proctored-exam .exam-workspace-flag { grid-column: 2; grid-row: 1; justify-self: stretch; }
+  #exam-workspace.is-proctored-exam .exam-workspace-next { grid-column: 3; grid-row: 1; }
+  #exam-workspace.is-proctored-exam .exam-workspace-submit { grid-column: 1 / -1; grid-row: 2; padding: 0; justify-self: stretch; }
+  #exam-workspace.is-proctored-exam .exam-workspace-submit button { width: 100%; }
+  #exam-workspace.is-proctored-exam .exam-workspace-footer button { padding-inline: var(--s-1); min-width: 0; }
+  #exam-workspace.is-proctored-exam .exam-workspace-footer > button svg,
+  #exam-workspace.is-proctored-exam .exam-workspace-paging button svg { display: none; }
+}

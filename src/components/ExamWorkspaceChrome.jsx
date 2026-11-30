@@ -24,7 +24,7 @@ function useChromeSize(property) {
 /** Shared exam chrome. Exam pages retain answers, timers, submission and proctor enforcement.
  * @param {{assessment:Object,setup:Object,logo?:string,chips:Array<{label:string,value:string|number,tone:string,isCritical?:boolean}>,theme:string,onToggleTheme:Function,onExit?:Function,proctored?:boolean,locked?:boolean}} props
  */
-export function ExamWorkspaceHeader({ assessment, setup, logo, chips, theme, onToggleTheme, onExit, proctored = false, locked = false }) {
+export function ExamWorkspaceHeader({ assessment, setup, logo, chips, theme, onToggleTheme, onExit, proctored = false, locked = false, extraActions }) {
   const headerRef = useChromeSize('--exam-header-space')
   const [detailsOpen, setDetailsOpen] = useState(false)
   if (locked && detailsOpen) setDetailsOpen(false)
@@ -41,6 +41,7 @@ export function ExamWorkspaceHeader({ assessment, setup, logo, chips, theme, onT
     </div>
     <div className="exam-workspace-header-actions">
       <button type="button" aria-label="Exam information" title="Exam information" onClick={() => setDetailsOpen(true)} disabled={locked}><Info size={18} /></button>
+      {extraActions}
       <button type="button" aria-label="Toggle theme" title="Toggle theme" onClick={onToggleTheme} disabled={locked}><ThemeIcon size={18} /></button>
       {onExit && <button type="button" onClick={onExit} disabled={locked}><LogOut size={16} aria-hidden="true" />Exit</button>}
     </div>
@@ -91,7 +92,8 @@ export function ExamWorkspaceFooter({ index, total, questionNumber, sectionId = 
 /** One navigator instance becomes a native modal at narrow widths; the browser traps/restores focus.
  * @param {{children:import('react').ReactNode,theme:string,locked?:boolean}} props
  */
-export function ExamWorkspaceNavigator({ children, theme, locked = false }) {
+export function ExamWorkspaceNavigator({ children, theme, locked = false, inline = false, progress = 'Questions' }) {
+  const inlineRef = useChromeSize('--exam-navigator-space')
   const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 1023px)').matches)
   const [open, setOpen] = useState(false)
   useEffect(() => {
@@ -101,6 +103,12 @@ export function ExamWorkspaceNavigator({ children, theme, locked = false }) {
     return () => media.removeEventListener('change', change)
   }, [])
   if (locked && open) setOpen(false)
+  if (inline) return <aside ref={inlineRef} className="online-practice-side-nav exam-workspace-navigator exam-inline-navigator" data-expanded={open} aria-label="Question navigation">
+    <button type="button" className="exam-inline-toggle" aria-expanded={open} aria-controls="exam-inline-map" disabled={locked} onClick={() => setOpen(value => !value)}>
+      <span>{progress}</span><span>{open ? 'Close' : 'Questions'}</span><ListChecks size={16} aria-hidden="true" />
+    </button>
+    <div id="exam-inline-map" className="exam-inline-map" onClick={event => { if (event.target.closest('.online-practice-number-nav button')) setOpen(false) }}>{children}</div>
+  </aside>
   if (!narrow) return <aside className="online-practice-side-nav exam-workspace-navigator" aria-label="Question navigation">{children}</aside>
   return <div className="exam-workspace-mobile-navigator">
     <button type="button" onClick={() => setOpen(true)} disabled={locked}><ListChecks size={16} aria-hidden="true" />Questions</button>
@@ -128,9 +136,10 @@ export function ExamSaveStatus({ saved, error, uploading }) {
 }
 
 /** Compact overview keeps whole-exam totals distinct from the active section. */
-export function ExamWorkspaceSummary({ totalQuestions, totalMarks, section, questions, marks }) {
+export function ExamWorkspaceSummary({ totalQuestions, totalMarks, section, questions, marks, children }) {
   return <div className="exam-workspace-summary">
     <div className="exam-workspace-summary-title"><BookOpen size={17} aria-hidden="true" /><strong>Exam overview</strong></div>
+    {children}
     <div className="exam-workspace-summary-kpis">
       <div><ListChecks size={18} aria-hidden="true" /><strong>{totalQuestions}</strong><span>Total questions</span></div>
       <div><Award size={18} aria-hidden="true" /><strong>{totalMarks}</strong><span>Total marks</span></div>

@@ -12,6 +12,7 @@ import '../styles/assessment-pages.css'
 import './OnlineExamAlignment.css'
 import './OnlineProctoredTheme.css'
 import './OnlinePracticeTheme.css'
+import './OnlineProctoredLayout.css'
 
 const ONLINE_PROCTORED_EXAM_STORAGE_KEY = 'vx-online-proctored-exam-assessment'
 const ASSESSMENT_PUBLISHED_STORAGE_KEY = 'vx-assessment-published'
@@ -995,11 +996,12 @@ function OnlineProctoredExamPage({ onExit, theme = 'light', onToggleTheme }) {
   const sideNavMetaItems = [
     { label: 'Type', value: assessment?.examType || '-', tone: 'type' },
     {
-      label: shouldShowSequenceTimer || shouldShowRemainingTime ? 'Time Remaining' : 'Duration',
+      label: shouldShowSequenceTimer ? activeSequenceLabel : shouldShowRemainingTime ? 'Time remaining' : 'Duration',
       value: shouldShowSequenceTimer ? activeSequenceTimeDisplay : durationDisplay,
       tone: 'duration',
       isCritical: shouldShowSequenceTimer ? isSequenceTimeCritical : isTimeLimitCritical,
     },
+    ...(shouldShowSequenceTimer ? [{ label: 'Overall', value: durationDisplay, tone: 'overall' }] : []),
     ...((isSplitProctoredFlow ? activeSectionExtensionMinutes : extensionMinutes) > 0
       ? [{ label: 'Extended', value: `+${isSplitProctoredFlow ? activeSectionExtensionMinutes : extensionMinutes} mins`, tone: 'extended' }]
       : []),
@@ -1906,6 +1908,9 @@ function OnlineProctoredExamPage({ onExit, theme = 'light', onToggleTheme }) {
         windowFocused: document.hasFocus(),
         activeSection,
         activeQuestionIndex,
+        activeSequenceStartedAt,
+        isMcqSubmitted,
+        isDescriptiveSubmitted,
       })
     }
 
@@ -1917,6 +1922,9 @@ function OnlineProctoredExamPage({ onExit, theme = 'light', onToggleTheme }) {
   }, [
     activeQuestionIndex,
     activeSection,
+    activeSequenceStartedAt,
+    isMcqSubmitted,
+    isDescriptiveSubmitted,
     assessment,
     examPause.active,
     hasStarted,
@@ -2627,7 +2635,7 @@ function OnlineProctoredExamPage({ onExit, theme = 'light', onToggleTheme }) {
 
             </div>
 
-            <ExamWorkspaceNavigator theme={theme} locked={isExamActionLocked}>
+            <ExamWorkspaceNavigator inline progress={`${activeSequenceLabel} · Question ${activeSection === 'mcq' ? activeQuestionIndex + 1 : descriptiveIndex + 1} of ${activeSection === 'mcq' ? mcqQuestions.length : descriptiveOrder.length}`} theme={theme} locked={isExamActionLocked}>
               <ExamWorkspaceSummary totalQuestions={questionRows.length} totalMarks={assessment.totalMarks ?? mcqTotalMarks + descriptiveTotalMarks}
                 section={activeSection === 'mcq' ? 'MCQ section' : 'Descriptive section'}
                 questions={activeSection === 'mcq' ? mcqQuestions.length : descriptiveQuestions.length}
@@ -2644,11 +2652,11 @@ function OnlineProctoredExamPage({ onExit, theme = 'light', onToggleTheme }) {
 
               {activeSection === 'mcq' ? (
                 mcqAllowsAnswerInput ? (
-                  <div className="online-practice-mcq-nav-panel">
-                    <div className="online-practice-mcq-attended-row">
-                      <span>Answered</span>
+                  <details className="online-practice-mcq-nav-panel proctored-mcq-map" open>
+                    <summary className="online-practice-mcq-attended-row">
+                      <span>MCQ</span>
                       <strong>{attendedMcqCount} / {mcqQuestions.length}</strong>
-                    </div>
+                    </summary>
 
                     <div className="online-practice-number-nav" aria-label="MCQ question numbers">
                       {mcqQuestions.map((question, index) => {
@@ -2674,7 +2682,7 @@ function OnlineProctoredExamPage({ onExit, theme = 'light', onToggleTheme }) {
                       <ExamQuestionStatusLegend answeredCount={attendedMcqCount} statuses={mcqQuestions.map((question, index) => mcqQuestionStatuses[getMcqQuestionKey(question, index)] || 'not-viewed')} />
 
                     </>
-                  </div>
+                  </details>
                 ) : null
               ) : (
                 <DescriptiveQuestionNavigator groups={descriptiveGroups} questions={descriptiveQuestions} answers={descriptiveAnswers} navigationStatuses={descriptiveNavigationStatuses} activeIndex={descriptiveQuestions.indexOf(selectedDescriptive)} mode={descriptiveView} onMode={mode => { if (isExamActionLocked || hasPendingImages) return; setDescriptiveView(mode); requestAnimationFrame(() => document.getElementById('practice-description-' + descriptiveIndex)?.scrollIntoView({ block: 'start', behavior: 'instant' })) }} onSelect={index=>selectDescriptiveQuestion(descriptiveOrder.indexOf(descriptiveQuestions[index]))} numberFor={descriptiveNumber} disabled={hasPendingImages || isExamActionLocked} />

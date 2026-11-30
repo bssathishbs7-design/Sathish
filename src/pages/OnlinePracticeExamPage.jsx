@@ -1,16 +1,18 @@
-import { ExamWorkspaceHeader, ExamWorkspaceSummary, ExamSaveStatus, ExamQuestionStatusLegend, ExamWorkspaceSections, ExamWorkspaceFooter, ExamWorkspaceNavigator } from '../components/ExamWorkspaceChrome'
+import { ExamWorkspaceHeader, ExamWorkspaceSummary, ExamQuestionStatusLegend, ExamWorkspaceFooter } from '../components/ExamWorkspaceChrome'
 import { getAssessmentStudentId } from '../services/assessmentStudentIdentity'
-import DescriptiveQuestionNavigator from '../components/DescriptiveQuestionNavigator'
 import DescriptiveAnswerEditor from '../components/DescriptiveAnswerEditor'
 import useExamAttemptPersistence from '../services/useExamAttemptPersistence'
 import ExamSaveError from '../components/ExamSaveError'
-import { descriptiveResponseKey, descriptiveProgress, persistAssessmentAttempt, normalizeDescriptiveResponses } from '../services/descriptiveResponses'
+import SaveChangesDialog from '../components/SaveChangesDialog'
+import PracticeFullscreenButton from '../components/PracticeFullscreenButton'
+import { descriptiveResponseKey, descriptiveProgress, descriptiveQuestionProgress, persistAssessmentAttempt, normalizeDescriptiveResponses } from '../services/descriptiveResponses'
 import { useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, ArrowLeft, Award, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock3, FileText, Hash, ListChecks, Moon, Sun, Timer, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Award, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock3, FileText, Hash, Info, ListChecks, Moon, Sun, Timer, X } from 'lucide-react'
 import { APP_PAGES } from '../config/appPages'
 import '../styles/assessment-pages.css'
 import './OnlineExamAlignment.css'
 import './OnlinePracticeTheme.css'
+import './OnlinePracticeExamPage.css'
 
 const ONLINE_PRACTICE_EXAM_STORAGE_KEY = 'vx-online-practice-exam-assessment'
 const ASSESSMENT_PUBLISHED_STORAGE_KEY = 'vx-assessment-published'
@@ -371,24 +373,6 @@ const getPreviewSectionOrder = (setup = {}, questions = []) => {
   ].filter((key, index, rows) => rows.indexOf(key) === index)
 }
 
-const getPreviewOrderedQuestionNumbers = (setup = {}, questions = []) => {
-  const sectionOrder = getPreviewSectionOrder(setup, questions)
-  const numbers = {}
-  let displayNumber = 1
-
-  sectionOrder.forEach((sectionKey) => {
-    questions
-      .filter((question) => getPreviewSectionKey(question) === sectionKey)
-      .forEach((question) => {
-        const globalIndex = questions.indexOf(question)
-        numbers[question.id ?? `${sectionKey}-${globalIndex}`] = displayNumber
-        displayNumber += 1
-      })
-  })
-
-  return numbers
-}
-
 const getPreviewSectionToneClass = (key) => {
   if (key === 'MCQ') return 'type-mcq'
   if (key === 'SAQs') return 'type-saqs'
@@ -458,11 +442,14 @@ function OnlinePracticeExamPage({ onExit, theme = 'light', onToggleTheme }) {
   const [assessment] = useState(readSelectedAssessment)
   const [initialAttempt] = useState(() => getInitialStoredAttempt(assessment) || {})
   const [hasAgreed, setHasAgreed] = useState(false)
+  const [isStarting, setIsStarting] = useState(false)
+  const [fullscreenEntryError, setFullscreenEntryError] = useState('')
   const [hasStarted, setHasStarted] = useState(Boolean(initialAttempt.hasStarted))
   const [examStartedAt, setExamStartedAt] = useState(initialAttempt.examStartedAt || null)
   const [timerNow, setTimerNow] = useState(Date.now())
   const [activeSection, setActiveSection] = useState(initialAttempt.activeSection || 'mcq')
-  const [descriptiveView, setDescriptiveView] = useState('single')
+  const [questionView, setQuestionView] = useState('single')
+  const [mobileMapOpen, setMobileMapOpen] = useState(false)
   const [descriptiveIndex, setDescriptiveIndex] = useState(initialAttempt.descriptiveIndex || 0)
   const [descriptiveNavigationStatuses,setDescriptiveNavigationStatuses] = useState(initialAttempt.descriptiveNavigationStatuses || {})
   const [activeDescriptiveGroupKey, setActiveDescriptiveGroupKey] = useState(initialAttempt.activeDescriptiveGroupKey || '')
@@ -471,8 +458,8 @@ function OnlinePracticeExamPage({ onExit, theme = 'light', onToggleTheme }) {
   const [mcqQuestionStatuses, setMcqQuestionStatuses] = useState(initialAttempt.mcqQuestionStatuses || {})
   const [descriptiveAnswers, setDescriptiveAnswers] = useState(() => normalizeDescriptiveResponses((assessment?.questionRows || []).filter(item => isDescriptiveQuestionType(item?.type)), initialAttempt.descriptiveAnswers || {}))
   const [submitModal, setSubmitModal] = useState(null)
-  const [isMcqSubmitted, setIsMcqSubmitted] = useState(Boolean(initialAttempt.isMcqSubmitted))
-  const [isDescriptiveSubmitted, setIsDescriptiveSubmitted] = useState(Boolean(initialAttempt.isDescriptiveSubmitted))
+  const [isMcqSubmitted, setIsMcqSubmitted] = useState(Boolean(initialAttempt.isAssessmentSubmitted && initialAttempt.isMcqSubmitted))
+  const [isDescriptiveSubmitted, setIsDescriptiveSubmitted] = useState(Boolean(initialAttempt.isAssessmentSubmitted && initialAttempt.isDescriptiveSubmitted))
   const [isAssessmentSubmitted, setIsAssessmentSubmitted] = useState(Boolean(initialAttempt.isAssessmentSubmitted))
   const [appliedResetVersion, setAppliedResetVersion] = useState(Number(initialAttempt.appliedResetVersion || 0))
   const [isExitModalOpen, setIsExitModalOpen] = useState(false)
@@ -520,7 +507,7 @@ function OnlinePracticeExamPage({ onExit, theme = 'light', onToggleTheme }) {
     isMcqSubmitted,
     mcqQuestionStatuses,
   ])
-  const { saveAttempt, attemptSaveError, hasSaved } = useExamAttemptPersistence(writeStoredAttempt, assessment, attemptSnapshot)
+  const { saveAttempt, attemptSaveError } = useExamAttemptPersistence(writeStoredAttempt, assessment, attemptSnapshot)
 
   const questionRows = useMemo(
     () => (Array.isArray(assessment?.questionRows) ? assessment.questionRows : []),
@@ -537,12 +524,7 @@ function OnlinePracticeExamPage({ onExit, theme = 'light', onToggleTheme }) {
   const examTypeValue = String(assessment?.examType || setup.examType || 'Hybrid').toLowerCase()
   const hasMcqSection = mcqQuestions.length > 0 && examTypeValue !== 'descriptive'
   const hasDescriptiveSection = descriptiveQuestions.length > 0 && examTypeValue !== 'mcq'
-  const previewQuestionDisplayNumbers = useMemo(() => (
-    getPreviewOrderedQuestionNumbers(setup, questionRows)
-  ), [questionRows, setup])
-  const currentQuestionDisplayNumber = currentQuestion
-    ? previewQuestionDisplayNumbers[currentQuestion.id ?? `${getPreviewSectionKey(currentQuestion)}-${questionRows.indexOf(currentQuestion)}`] ?? activeQuestionIndex + 1
-    : activeQuestionIndex + 1
+  const currentQuestionDisplayNumber = activeQuestionIndex + 1
   const descriptiveGroups = useMemo(() => {
     const titleMap = getPreviewSectionTitles(setup)
     const sectionOrder = getPreviewSectionOrder(setup, questionRows)
@@ -566,15 +548,11 @@ function OnlinePracticeExamPage({ onExit, theme = 'light', onToggleTheme }) {
       })
     })
 
-    const visibleSectionOrder = sectionOrder.filter((key) => (
-      (key === 'MCQ' && hasMcqSection) || groupsByKey.has(key)
-    ))
-
     return [...groupsByKey.values()]
       .sort((first, second) => sectionOrder.indexOf(first.key) - sectionOrder.indexOf(second.key))
-      .map((group) => ({
+      .map((group, index) => ({
         ...group,
-        roman: `${toRoman(visibleSectionOrder.indexOf(group.key) + 1)}.`,
+        roman: `${toRoman(index + (hasMcqSection ? 2 : 1))}.`,
         toneClass: getPreviewSectionToneClass(group.key),
       }))
   }, [descriptiveQuestions, hasMcqSection, questionRows, setup])
@@ -582,13 +560,6 @@ function OnlinePracticeExamPage({ onExit, theme = 'light', onToggleTheme }) {
     descriptiveGroups.reduce((sum, group) => sum + group.totalMarks, 0)
   ), [descriptiveGroups])
   const mcqSectionTitle = getPreviewSectionTitles(setup).MCQ || 'Multiple Choice Question'
-  const mcqSectionRoman = useMemo(() => {
-    const sectionOrder = getPreviewSectionOrder(setup, questionRows)
-    const mcqIndex = sectionOrder
-      .filter((key) => (key === 'MCQ' && hasMcqSection) || descriptiveGroups.some((group) => group.key === key))
-      .indexOf('MCQ')
-    return `${toRoman(Math.max(0, mcqIndex) + 1)}.`
-  }, [descriptiveGroups, hasMcqSection, questionRows, setup])
   const attendedMcqCount = useMemo(() => (
     mcqQuestions.filter((question, index) => (
       Number.isInteger(answers[getMcqQuestionKey(question, index)])
@@ -601,14 +572,8 @@ function OnlinePracticeExamPage({ onExit, theme = 'light', onToggleTheme }) {
   const descriptiveFlaggedCount = descriptiveQuestions.filter((question, index) => descriptiveNavigationStatuses[question.id ?? index] === 'try-later').length
   const mcqAnswerSummary = mcqAllowsAnswerInput ? `${attendedMcqCount} answered, ${mcqQuestions.length - attendedMcqCount} unanswered, ${mcqFlaggedCount} marked for review` : 'Read-only section'
   const descriptiveAnswerSummary = descriptiveAllowsAnswerInput ? `${descriptiveAnswerCounts.answered} answered, ${descriptiveAnswerCounts.partial} partially answered, ${descriptiveAnswerCounts.unanswered} unanswered, ${descriptiveFlaggedCount} marked for review` : null
-  const isMcqLocked = isMcqSubmitted || isAssessmentSubmitted
-  const isDescriptiveLocked = isDescriptiveSubmitted || isAssessmentSubmitted
-  const hasPendingMcq = hasMcqSection && !isMcqSubmitted
-  const hasPendingDescriptive = hasDescriptiveSection && !isDescriptiveSubmitted
-  const isMcqFinalSubmit = activeSection === 'mcq' && hasPendingMcq && !hasPendingDescriptive
-  const isDescriptiveFinalSubmit = activeSection === 'descriptive' && hasPendingDescriptive && !hasPendingMcq
-  const shouldShowMcqSubmit = activeSection === 'mcq' && hasPendingMcq
-  const shouldShowDescriptiveSubmit = activeSection === 'descriptive' && hasPendingDescriptive
+  const isMcqLocked = isAssessmentSubmitted
+  const isDescriptiveLocked = isAssessmentSubmitted
   const headerLogo = setup.logoPreview || assessment?.logoPreview || ''
   const ThemeIcon = theme === 'dark' ? Sun : Moon
   const studentInstructionLines = getInstructionLines(setup.studentInstructions)
@@ -655,44 +620,13 @@ function OnlinePracticeExamPage({ onExit, theme = 'light', onToggleTheme }) {
     { label: 'Start Time', value: assessment?.startTime || '-', icon: Clock3 },
     { label: 'End Date', value: formatDisplayDate(assessment?.endDate), icon: CalendarDays },
   ]
-  const submitModalCopy = submitModal?.isFinal
-    ? {
-      title: 'Submit Assessment?',
-      message: `You are about to submit the complete assessment for ${assessment?.name || 'this assessment'}. Once confirmed, this assessment will be marked as completed.`,
-      success: `${assessment?.name || 'Assessment'} has been completed successfully.`,
-      questions: questionRows.length,
-      marks: assessment?.totalMarks ?? (mcqTotalMarks + descriptiveTotalMarks),
-      answered: [hasMcqSection && `MCQ: ${mcqAnswerSummary}`, hasDescriptiveSection && `Descriptive: ${descriptiveAnswerSummary || 'Read-only section'}`].filter(Boolean).join('; '),
-    }
-    : submitModal?.section === 'descriptive'
-      ? {
-        title: 'Submit Descriptive Assessment?',
-        message: `You are about to submit the descriptive section for ${assessment?.name || 'this assessment'}. After confirmation, descriptive responses will be locked and the MCQ section will open.`,
-        success: 'Descriptive section submitted successfully.',
-        questions: descriptiveQuestions.length,
-        marks: descriptiveTotalMarks,
-        answered: descriptiveAnswerSummary,
-      }
-      : {
-        title: 'Submit MCQ Assessment?',
-        message: `You are about to submit the MCQ section for ${assessment?.name || 'this assessment'}. After confirmation, MCQ answers will be locked and the descriptive section will open.`,
-        success: 'MCQ section submitted successfully.',
-        questions: mcqQuestions.length,
-        marks: mcqTotalMarks,
-        answered: mcqAnswerSummary,
-      }
-
-  const switchSection = (section) => {
-    if (hasPendingImages) return
-    if (section === 'mcq' && !hasMcqSection) return
-    if (section === 'descriptive' && !hasDescriptiveSection) return
-    if (section === 'mcq' && isMcqSubmitted) return
-    if (section === 'descriptive' && isDescriptiveSubmitted) return
-    setActiveSection(section)
-    setActiveQuestionIndex(0)
-    if (section === 'descriptive' && descriptiveGroups.length) {
-      setActiveDescriptiveGroupKey(descriptiveGroups[0].key)
-    }
+  const submitModalCopy = {
+    title: 'Submit practice exam?',
+    message: 'This submits the whole practice exam, including all its sections. You cannot change your answers afterwards.',
+    success: 'Practice exam submitted.',
+    questions: questionRows.length,
+    marks: assessment?.totalMarks ?? (mcqTotalMarks + descriptiveTotalMarks),
+    answered: [hasMcqSection && `MCQ: ${mcqAnswerSummary}`, hasDescriptiveSection && `Descriptive: ${descriptiveAnswerSummary || 'Answer on paper; completion is not tracked online'}`].filter(Boolean).join('; '),
   }
 
   const setMcqStatus = (question, index, status) => {
@@ -724,18 +658,27 @@ function OnlinePracticeExamPage({ onExit, theme = 'light', onToggleTheme }) {
     saveAttempt({ descriptiveAnswers: nextAnswers })
   }
 
-  const startExam = () => {
+  const startExam = async () => {
+    if (!hasAgreed || isStarting) return
+    setIsStarting(true)
+    if (!document.fullscreenElement && document.fullscreenEnabled && document.documentElement.requestFullscreen) {
+      try {
+        await document.documentElement.requestFullscreen()
+      } catch {
+        setFullscreenEntryError('Fullscreen could not be started. You can continue your practice exam here and try the fullscreen button again.')
+      }
+    }
     const startedAt = Date.now()
     setExamStartedAt(startedAt)
     setTimerNow(startedAt)
     setHasStarted(true)
     writeStudentExamSession(assessment, startedAt)
+    setIsStarting(false)
   }
 
-  const openSubmitModal = (section) => {
-    if (hasPendingImages) return
-    const isFinal = section === 'mcq' ? !hasPendingDescriptive : !hasPendingMcq
-    setSubmitModal({ section, isFinal, phase: 'confirm' })
+  const openSubmitModal = () => {
+    if (hasPendingImages || isAssessmentSubmitted) return
+    setSubmitModal({ isFinal: true, phase: 'confirm' })
   }
 
   const closeSubmitModal = () => {
@@ -744,19 +687,13 @@ function OnlinePracticeExamPage({ onExit, theme = 'light', onToggleTheme }) {
   }
 
   const confirmSubmit = () => {
-    if (hasPendingImages) return
-    if (!saveAttempt({ isMcqSubmitted: isMcqSubmitted || submitModal?.section === 'mcq' || Boolean(submitModal?.isFinal), isDescriptiveSubmitted: isDescriptiveSubmitted || submitModal?.section === 'descriptive' || Boolean(submitModal?.isFinal), isAssessmentSubmitted: Boolean(submitModal?.isFinal) })) return
-    if (submitModal?.section === 'mcq') {
-      setIsMcqSubmitted(true)
-    }
-    if (submitModal?.section === 'descriptive') {
-      setIsDescriptiveSubmitted(true)
-    }
-    if (submitModal?.isFinal) {
-      setIsAssessmentSubmitted(true)
-      writeStudentSubmissionStatus(assessment, 'Manual Submit')
-    }
-    setSubmitModal((current) => (current ? { ...current, phase: 'success' } : current))
+    if (hasPendingImages || isAssessmentSubmitted || submitModal?.phase !== 'confirm') return
+    if (!saveAttempt({ isMcqSubmitted: hasMcqSection, isDescriptiveSubmitted: hasDescriptiveSection, isAssessmentSubmitted: true })) return
+    setIsMcqSubmitted(hasMcqSection)
+    setIsDescriptiveSubmitted(hasDescriptiveSection)
+    setIsAssessmentSubmitted(true)
+    writeStudentSubmissionStatus(assessment, 'Manual Submit')
+    setSubmitModal({ isFinal: true, phase: 'success' })
   }
 
   const persistCompletedAssessment = () => {
@@ -840,22 +777,45 @@ function OnlinePracticeExamPage({ onExit, theme = 'light', onToggleTheme }) {
   }
 
   const descriptiveOrder = descriptiveGroups.flatMap(group => group.questions)
+  const descriptiveStatus = question => {
+    const index = descriptiveQuestions.indexOf(question)
+    const navigation = descriptiveNavigationStatuses[question.id ?? index]
+    if (navigation === 'try-later') return navigation
+    const progress = descriptiveAllowsAnswerInput ? descriptiveQuestionProgress(question, index, descriptiveAnswers) : ''
+    return progress === 'Answered' ? 'answered' : progress === 'Partially answered' ? 'partially-answered' : navigation || 'not-viewed'
+  }
   const selectedDescriptive = descriptiveOrder[Math.min(descriptiveIndex, descriptiveOrder.length - 1)]
-  const descriptiveNumber = question => previewQuestionDisplayNumbers[question.id ?? `${getPreviewSectionKey(question)}-${questionRows.indexOf(question)}`] ?? descriptiveOrder.indexOf(question) + 1
-  useEffect(() => {
-    if (!hasStarted || activeSection !== 'descriptive') return
-    const observer = new IntersectionObserver(entries => {
-      const visible = entries.filter(entry=>entry.isIntersecting).map(entry=>entry.target.dataset.navigationKey)
-      if (!visible.length) return
-      setDescriptiveNavigationStatuses(current=>{
-        const next={...current};let changed=false
-        visible.forEach(key=>{if(!next[key]){next[key]='viewed';changed=true}})
-        return changed?next:current
-      })
-    }, {threshold:0})
-    document.querySelectorAll('[data-navigation-key]').forEach(element=>observer.observe(element))
-    return ()=>observer.disconnect()
-  }, [hasStarted,activeSection,descriptiveView,descriptiveIndex])
+  const activeNavigatorSection = activeSection === 'mcq' ? 'mcq' : 'descriptive-' + getPreviewSectionKey(selectedDescriptive)
+  // A manual choice lasts until navigation reaches a different section.
+  const [navigatorExpansion, setNavigatorExpansion] = useState({ active: activeNavigatorSection, open: activeNavigatorSection })
+  if (navigatorExpansion.active !== activeNavigatorSection) {
+    setNavigatorExpansion({ active: activeNavigatorSection, open: activeNavigatorSection })
+  }
+  const toggleNavigatorSection = (event, key) => {
+    event.preventDefault()
+    setNavigatorExpansion(current => ({ active: activeNavigatorSection, open: current.open === key ? null : key }))
+  }
+  const descriptiveNumber = question => (hasMcqSection ? mcqQuestions.length : 0) + descriptiveOrder.indexOf(question) + 1
+  const paperCount = (hasMcqSection ? mcqQuestions.length : 0) + (hasDescriptiveSection ? descriptiveOrder.length : 0)
+  const paperIndex = activeSection === 'mcq' ? activeQuestionIndex : (hasMcqSection ? mcqQuestions.length : 0) + descriptiveIndex
+  const changeQuestionView = mode => {
+    if (hasPendingImages) return
+    setQuestionView(mode)
+    const id = activeSection === 'mcq' ? 'practice-mcq-' + activeQuestionIndex : 'practice-description-' + descriptiveIndex
+    requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: 'start', behavior: 'instant' }))
+  }
+  const navigatePaper = index => {
+    if (hasPendingImages || index < 0 || index >= paperCount) return
+    const mcqCount = hasMcqSection ? mcqQuestions.length : 0
+    if (index < mcqCount) {
+      setActiveSection('mcq')
+      setActiveQuestionIndex(index)
+      requestAnimationFrame(() => document.getElementById('practice-mcq-' + index)?.scrollIntoView({ block: 'start', behavior: 'instant' }))
+    } else {
+      setActiveSection('descriptive')
+      selectDescriptiveQuestion(index - mcqCount)
+    }
+  }
   const selectDescriptiveQuestion = index => {
     const question = descriptiveOrder[index]
     if (!question) return
@@ -984,83 +944,81 @@ function OnlinePracticeExamPage({ onExit, theme = 'light', onToggleTheme }) {
     }
   }, [activeSection, descriptiveGroups, hasDescriptiveSection, hasMcqSection])
 
+  // Measure the sticky map after wrapping, rotation and accordion changes.
   useEffect(() => {
-    if (activeSection !== 'descriptive' || !descriptiveGroups.length) return undefined
+    if (!hasStarted) return undefined
+    const root = document.getElementById('exam-workspace')
+    const navigator = root?.querySelector('.practice-visible-navigator')
+    if (!navigator) return undefined
+    const measure = () => root.style.setProperty('--practice-nav-space', `${getComputedStyle(navigator).position === 'sticky' ? navigator.getBoundingClientRect().height : 0}px`)
+    const observer = new ResizeObserver(measure)
+    observer.observe(navigator)
+    measure()
+    return () => { observer.disconnect(); root.style.removeProperty('--practice-nav-space') }
+  }, [hasStarted])
 
-    let animationFrameId = 0
-
-    const updateActiveSectionFromScroll = () => {
-      animationFrameId = 0
-      const header = document.querySelector('.online-practice-header')
-      const activationLine = (header?.getBoundingClientRect().height ?? 84) + 90
-      if (descriptiveView === 'all' && !document.querySelector('dialog[open]')) {
-        const visibleQuestions = [...document.querySelectorAll('.online-practice-descriptive-paper-question')].filter(element => element.getClientRects().length)
-        const candidate = visibleQuestions.find(element => element.getBoundingClientRect().bottom > activationLine)
-        if (candidate) {
-          const index = Number(candidate.id.replace('practice-description-', ''))
-          if (Number.isInteger(index)) setDescriptiveIndex(current => current === index ? current : index)
+  // Keep the question map and footer aligned with the visible part of the continuous paper.
+  useEffect(() => {
+    if (!hasStarted) return undefined
+    const elements = [...document.querySelectorAll('[data-practice-kind]')]
+    const observer = new IntersectionObserver(entries => {
+      entries.filter(entry => entry.isIntersecting).forEach(({ target }) => {
+        const index = Number(target.dataset.practiceIndex)
+        if (target.dataset.practiceKind === 'mcq') {
+          const key = getMcqQuestionKey(mcqQuestions[index], index)
+          setMcqQuestionStatuses(current => current[key] ? current : { ...current, [key]: 'viewed' })
+        } else {
+          const key = target.dataset.navigationKey
+          setDescriptiveNavigationStatuses(current => current[key] ? current : { ...current, [key]: 'viewed' })
         }
-      }
-      const sectionPositions = descriptiveGroups
-        .map((group) => {
-          const element = document.getElementById(getDescriptiveSectionDomId(group.key))
-          if (!element) return null
-          const rect = element.getBoundingClientRect()
-          return {
-            key: group.key,
-            top: rect.top,
-            bottom: rect.bottom,
-          }
-        })
-        .filter(Boolean)
-
-      if (!sectionPositions.length) return
-
-      const activeCandidate = sectionPositions
-        .filter((section) => section.bottom >= activationLine)
-        .sort((first, second) => Math.abs(first.top - activationLine) - Math.abs(second.top - activationLine))[0]
-        ?? sectionPositions[sectionPositions.length - 1]
-
-      setActiveDescriptiveGroupKey((current) => (
-        current === activeCandidate.key ? current : activeCandidate.key
-      ))
+      })
+    })
+    elements.forEach(element => observer.observe(element))
+    let frame = 0
+    const update = () => {
+      frame = 0
+      if (questionView === 'single' || document.querySelector('dialog[open]') || (mobileMapOpen && window.matchMedia('(max-width: 767px)').matches)) return
+      const navigatorBottom = window.matchMedia('(max-width: 1023px)').matches
+        ? document.querySelector('.practice-visible-navigator')?.getBoundingClientRect().bottom ?? 0 : 0
+      const viewportTop = Math.max(0, navigatorBottom, document.querySelector('.online-practice-header')?.getBoundingClientRect().bottom ?? 0)
+      const viewportBottom = Math.min(window.innerHeight, document.querySelector('.exam-workspace-footer')?.getBoundingClientRect().top ?? window.innerHeight)
+      // Follow the reading position, but select the final question at the page end:
+      // short final sections cannot always scroll up to the fixed header.
+      const visible = elements.filter(element => element.getClientRects().length).map(element => {
+        const rect = element.getBoundingClientRect()
+        return { element, rect, visibleHeight: Math.max(0, Math.min(rect.bottom, viewportBottom) - Math.max(rect.top, viewportTop)) }
+      }).filter(item => item.visibleHeight > 0)
+      const last = visible.at(-1)
+      const scroller = document.scrollingElement
+      const paperEndVisible = last?.element === elements.at(-1)
+        && last.rect.bottom <= viewportBottom + 1
+        && scroller.scrollTop > 0
+        && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2
+      const readingLine = viewportTop + Math.min(24, (viewportBottom - viewportTop) / 10)
+      const candidate = (paperEndVisible ? last : visible.find(item => item.rect.bottom > readingLine))?.element
+      if (!candidate) return
+      const index = Number(candidate.dataset.practiceIndex)
+      setActiveSection(candidate.dataset.practiceKind)
+      if (candidate.dataset.practiceKind === 'mcq') setActiveQuestionIndex(index)
+      else setDescriptiveIndex(index)
     }
-
-    const handleScroll = () => {
-      if (animationFrameId) return
-      animationFrameId = window.requestAnimationFrame(updateActiveSectionFromScroll)
-    }
-
-    updateActiveSectionFromScroll()
-    window.addEventListener('scroll', handleScroll, { passive: true })
-    window.addEventListener('resize', handleScroll)
-    document.addEventListener('scroll', handleScroll, { passive: true, capture: true })
-
+    const onScroll = () => { if (!frame) frame = requestAnimationFrame(update) }
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true })
+    window.addEventListener('resize', onScroll)
+    onScroll()
     return () => {
-      window.removeEventListener('scroll', handleScroll)
-      window.removeEventListener('resize', handleScroll)
-      document.removeEventListener('scroll', handleScroll, { capture: true })
-      if (animationFrameId) window.cancelAnimationFrame(animationFrameId)
+      observer.disconnect()
+      document.removeEventListener('scroll', onScroll, true)
+      window.removeEventListener('resize', onScroll)
+      cancelAnimationFrame(frame)
     }
-  }, [activeSection, descriptiveGroups, descriptiveView])
+  }, [hasStarted, mcqQuestions, descriptiveGroups, questionView, mobileMapOpen])
 
   useEffect(() => {
     if (submitModal?.phase !== 'success') return undefined
 
     const timeoutId = window.setTimeout(() => {
-      const submittedSection = submitModal.section
-      const isFinalSubmit = submitModal.isFinal
       setSubmitModal(null)
-
-      if (!isFinalSubmit && submittedSection === 'mcq') {
-        switchSection('descriptive')
-        return
-      }
-
-      if (!isFinalSubmit && submittedSection === 'descriptive') {
-        switchSection('mcq')
-        return
-      }
 
       persistCompletedAssessment()
       onExit?.(APP_PAGES.MY_ASSESSMENT)
@@ -1143,6 +1101,7 @@ function OnlinePracticeExamPage({ onExit, theme = 'light', onToggleTheme }) {
     <main id={hasStarted ? 'exam-workspace' : undefined} className={`online-practice-exam-page practice-exam-theme logbook-scope is-practice-exam ${hasStarted ? 'has-fixed-header' : 'is-before-start'}`}>
       {hasStarted && <ExamWorkspaceHeader assessment={assessment} setup={setup} logo={headerLogo}
         chips={headerChips} theme={theme} onToggleTheme={onToggleTheme}
+        extraActions={<PracticeFullscreenButton theme={theme} initialError={fullscreenEntryError} />}
         onExit={requestExit}  />}
 
       {!hasStarted ? (
@@ -1202,8 +1161,8 @@ function OnlinePracticeExamPage({ onExit, theme = 'light', onToggleTheme }) {
             <ul>
               <li>This is an online practice assessment.</li>
               <li>MCQ questions can be answered by selecting one option.</li>
-              <li>{descriptiveAllowsAnswerInput ? "Type your descriptive answers in the fields provided. Answers are saved as you type and locked after submission." : "Descriptive questions are shown in read-only mode for review."}</li>
-              <li>Use Next and Previous to move between questions.</li>
+              <li>{descriptiveAllowsAnswerInput ? "Type your descriptive answers in the fields provided. Answers are saved as you type and locked after submission." : "Write descriptive answers on paper. They are not entered or saved here."}</li>
+              <li>All questions appear on one page. Use the question navigator or scroll to an answer. Submit once when you have finished the whole exam.</li>
             </ul>
           </div>
 
@@ -1224,34 +1183,45 @@ function OnlinePracticeExamPage({ onExit, theme = 'light', onToggleTheme }) {
               <span>I acknowledge and agree to comply with all stated assessment guidelines.</span>
             </label>
 
-            <button type="button" className="online-practice-start-btn" disabled={!hasAgreed} onClick={startExam}>
-              Start Exam
+            <button type="button" className="online-practice-start-btn" disabled={!hasAgreed || isStarting} aria-busy={isStarting} onClick={startExam}>
+              {isStarting ? 'Starting exam...' : 'Start Exam'}
             </button>
           </div>
         </section>
       ) : (
         <section className="online-practice-workspace">
           <ExamSaveError error={attemptSaveError} onRetry={() => { saveAttempt(); setTimerNow(Date.now()) }} />
-          <ExamWorkspaceSections active={activeSection} onSelect={switchSection} sections={[
-            ...(hasMcqSection ? [{ id: 'mcq', label: 'MCQ', count: mcqQuestions.length, complete: isMcqSubmitted, disabled: hasPendingImages || isMcqSubmitted }] : []),
-            ...(hasDescriptiveSection ? [{ id: 'descriptive', label: 'Descriptive', count: descriptiveQuestions.length, complete: isDescriptiveSubmitted, disabled: hasPendingImages || isDescriptiveSubmitted }] : []),
-          ]}><ExamSaveStatus saved={hasSaved} error={attemptSaveError} uploading={hasPendingImages} /></ExamWorkspaceSections>
           <div className="online-practice-exam-layout">
-            <div className="online-practice-exam-main start-practice-answer-main">
-              {activeSection === 'mcq' && hasMcqSection ? (
+            <div className="online-practice-exam-main start-practice-answer-main practice-continuous-paper">
+              {hasMcqSection && <section className="practice-mcq-section-card" hidden={questionView === 'single' && activeSection !== 'mcq'} aria-label="MCQ questions">
                 <div className="online-practice-question-head is-section-title type-mcq">
-                  <h2><ListChecks size={17} aria-hidden="true" /><span>{mcqSectionRoman}</span>{mcqSectionTitle}</h2>
-                  <strong>{String(mcqTotalMarks).padStart(2, '0')} Marks</strong>
+                  <h2><ListChecks size={17} aria-hidden="true" />{mcqSectionTitle}</h2>
+                  <strong>{mcqTotalMarks} Marks</strong>
                 </div>
-              ) : null}
-              <article className={`online-practice-question-card ${activeSection === 'descriptive' ? 'is-descriptive-section' : ''}`.trim()}>
-                {activeSection === 'descriptive' ? (
-                  descriptiveGroups.length ? (
+                {mcqQuestions.map((question, index) => <article key={question.id ?? index} hidden={questionView === 'single' && (activeSection !== 'mcq' || activeQuestionIndex !== index)} id={`practice-mcq-${index}`} data-practice-kind="mcq" data-practice-index={index} className="online-practice-question-card practice-paper-mcq" tabIndex={-1}>
+                  <div className="online-practice-current-question">
+                    <strong className="online-practice-current-question-number">{index + 1}.</strong>
+                    <h2>{getQuestionText(question)}</h2>
+                    <span className="exam-workspace-question-mark">{getQuestionMarksTotal(question)} {getQuestionMarksTotal(question) === 1 ? 'mark' : 'marks'}</span>
+                  </div>
+                  {renderQuestionImages(question.images, 'is-mcq', openImagePreview)}
+                  <div className="online-practice-options start-practice-answer-options">
+                    {(question.options ?? []).map((option, optionIndex) => <button type="button" key={optionIndex} aria-pressed={answers[getMcqQuestionKey(question, index)] === optionIndex}
+                      className={`online-practice-option ${answers[getMcqQuestionKey(question, index)] === optionIndex ? 'is-selected' : ''}`}
+                      disabled={!mcqAllowsAnswerInput || isMcqLocked || (shouldShowRemainingTime && remainingDurationSeconds <= 0)}
+                      onClick={() => selectMcqOption(question, index, optionIndex)}>
+                      <strong>{String.fromCharCode(65 + optionIndex)}.</strong><span>{getOptionText(option)}</span>
+                    </button>)}
+                  </div>
+                </article>)}
+              </section>}
+              {hasDescriptiveSection && <article hidden={questionView === 'single' && activeSection !== 'descriptive'} className="online-practice-question-card is-descriptive-section">
+                {!descriptiveAllowsAnswerInput && <aside className="practice-paper-note" role="note" aria-label="Paper answer instructions"><Info size={16} aria-hidden="true" /><p>Write your descriptive answers on paper. They are not entered or saved here.</p></aside>}
                     <div className="online-practice-descriptive-readonly" aria-label={descriptiveAllowsAnswerInput ? "Descriptive questions and answers" : "Read-only descriptive questions"}>
                       {descriptiveGroups.map((group) => (
                         <section
-                          hidden={descriptiveView === 'single' && !group.questions.includes(selectedDescriptive)}
-                          className={`online-practice-descriptive-section ${group.toneClass}`}
+
+                          hidden={questionView === 'single' && !group.questions.includes(selectedDescriptive)} className={`online-practice-descriptive-section ${group.toneClass}`}
                           id={getDescriptiveSectionDomId(group.key)}
                           key={group.title}
                         >
@@ -1262,10 +1232,10 @@ function OnlinePracticeExamPage({ onExit, theme = 'light', onToggleTheme }) {
                           <div className="online-practice-descriptive-list">
                             {group.questions.map((question, questionIndex) => {
                               const subQuestions = getDescriptiveSubQuestions(question)
-                              const displayNumber = previewQuestionDisplayNumbers[question.id ?? `${group.key}-${questionRows.indexOf(question)}`] ?? questionIndex + 1
+                              const displayNumber = descriptiveNumber(question)
 
                               return (
-                                <div data-navigation-key={question.id ?? descriptiveQuestions.indexOf(question)} hidden={descriptiveView === 'single' && question !== selectedDescriptive} id={'practice-description-' + descriptiveOrder.indexOf(question)} className="online-practice-descriptive-paper-question start-practice-answer-question" key={question.id ?? questionIndex}>
+                                <div hidden={questionView === 'single' && question !== selectedDescriptive} data-practice-kind="descriptive" data-practice-index={descriptiveOrder.indexOf(question)} data-navigation-key={question.id ?? descriptiveQuestions.indexOf(question)}  id={'practice-description-' + descriptiveOrder.indexOf(question)} className="online-practice-descriptive-paper-question start-practice-answer-question" key={question.id ?? questionIndex}>
                                   <p className="online-practice-descriptive-main">
                                     <strong>{displayNumber}.</strong>
                                     <span>{getQuestionText(question)}</span>
@@ -1343,138 +1313,67 @@ function OnlinePracticeExamPage({ onExit, theme = 'light', onToggleTheme }) {
                         </section>
                       ))}
                     </div>
-                  ) : (
-                    <div className="online-practice-empty-section">
-                      <p>No questions available in this section.</p>
-                    </div>
-                  )
-                ) : !mcqAllowsAnswerInput ? (
-                  mcqQuestions.length ? (
-                    <div className="online-practice-mcq-readonly-list" aria-label="Read only MCQ questions">
-                      {mcqQuestions.map((question, questionIndex) => {
-                        const displayNumber = previewQuestionDisplayNumbers[question.id ?? `MCQ-${questionRows.indexOf(question)}`] ?? questionIndex + 1
-
-                        return (
-                          <section className="online-practice-mcq-readonly-question" key={question.id ?? questionIndex}>
-                            <div className="online-practice-current-question">
-                              <strong className="online-practice-current-question-number">{displayNumber}.</strong>
-                              <h2>{getQuestionText(question)}</h2>
-                            </div>
-                            {renderQuestionImages(question.images, 'is-mcq', openImagePreview)}
-
-                            <div className="online-practice-options is-readonly">
-                              {(question.options ?? []).map((option, optionIndex) => (
-                                <button type="button" key={`${question.id ?? questionIndex}-${optionIndex}`} disabled>
-                                  <strong>{String.fromCharCode(65 + optionIndex)}.</strong>
-                                  <span>{getOptionText(option)}</span>
-                                </button>
-                              ))}
-                            </div>
-                          </section>
-                        )
-                      })}
-                    </div>
-                  ) : (
-                    <div className="online-practice-empty-section">
-                      <p>No questions available in this section.</p>
-                    </div>
-                  )
-                ) : currentQuestion ? (
-                  <>
-                    <div className="online-practice-current-question">
-                      <strong className="online-practice-current-question-number">{currentQuestionDisplayNumber}.</strong>
-                      <h2>{getQuestionText(currentQuestion)}</h2>
-                      <span className="exam-workspace-question-mark">{parseMarksValue(currentQuestion.marks)} {parseMarksValue(currentQuestion.marks) === 1 ? 'mark' : 'marks'}</span>
-                    </div>
-                    {renderQuestionImages(currentQuestion.images, 'is-mcq', openImagePreview)}
-
-                    <div className="online-practice-options start-practice-answer-options">
-                      {(currentQuestion.options ?? []).map((option, optionIndex) => {
-                        const optionKey = `${currentQuestion.id ?? activeQuestionIndex}-${optionIndex}`
-                        const answerKey = getMcqQuestionKey(currentQuestion, activeQuestionIndex)
-                        const isSelected = answers[answerKey] === optionIndex
-
-                        return (
-                          <button
-                            type="button"
-                            key={optionKey}
-                            aria-pressed={isSelected}
-                            className={`online-practice-option ${isSelected ? 'is-selected' : ''}`}
-                            disabled={!mcqAllowsAnswerInput || isMcqLocked}
-                            onClick={() => selectMcqOption(currentQuestion, activeQuestionIndex, optionIndex)}
-                          >
-                            <strong>{String.fromCharCode(65 + optionIndex)}.</strong>
-                            <span>{getOptionText(option)}</span>
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </>
-                ) : (
-                  <div className="online-practice-empty-section">
-                    <p>No questions available in this section.</p>
-                  </div>
-                )}
-              </article>
-
+              </article>}
             </div>
 
-            <ExamWorkspaceNavigator theme={theme} >
+            <aside className="online-practice-side-nav exam-workspace-navigator practice-visible-navigator" data-map-open={mobileMapOpen} aria-label="Question navigation" onClick={event => {
+              if (event.target.closest('.online-practice-number-nav button')) setMobileMapOpen(false)
+            }}>
               <ExamWorkspaceSummary totalQuestions={questionRows.length} totalMarks={assessment.totalMarks ?? mcqTotalMarks + descriptiveTotalMarks}
-                section={activeSection === 'mcq' ? 'MCQ section' : 'Descriptive section'}
-                questions={activeSection === 'mcq' ? mcqQuestions.length : descriptiveQuestions.length}
-                marks={activeSection === 'mcq' ? mcqTotalMarks : descriptiveTotalMarks} />
-
-
-              {activeSection === 'mcq' ? (
-                mcqAllowsAnswerInput ? (
-                  <div className="online-practice-mcq-nav-panel">
-                    <div className="online-practice-mcq-attended-row">
-                      <span>Answered</span>
-                      <strong>{attendedMcqCount} / {mcqQuestions.length}</strong>
-                    </div>
-
-                    <div className="online-practice-number-nav" aria-label="MCQ question numbers">
-                      {mcqQuestions.map((question, index) => {
-                        const status = mcqQuestionStatuses[getMcqQuestionKey(question, index)] || 'not-viewed'
-
-                        return (
-                          <button
-                            type="button"
-                            key={question.id ?? index}
-                            aria-current={activeQuestionIndex === index ? 'step' : undefined}
-                            aria-label={`Question ${index + 1}, ${status.replaceAll('-', ' ')}`}
-                            className={`is-${status} ${activeQuestionIndex === index ? 'is-active' : ''}`.trim()}
-                            onClick={() => setActiveQuestionIndex(index)}
-                          >
-                            {index + 1}
-                          </button>
-                        )
+                section="Whole practice exam" questions={questionRows.length} marks={mcqTotalMarks + descriptiveTotalMarks}>
+                <div className="practice-question-view" role="group" aria-label="Question view">
+                  <button type="button" aria-pressed={questionView === 'single'} disabled={hasPendingImages} onClick={() => changeQuestionView('single')}>Single question</button>
+                  <button type="button" aria-pressed={questionView === 'all'} disabled={hasPendingImages} onClick={() => changeQuestionView('all')}>All questions</button>
+                </div>
+              </ExamWorkspaceSummary>
+              <button type="button" className="practice-mobile-map-toggle" aria-expanded={mobileMapOpen} aria-controls="practice-question-map" onClick={() => setMobileMapOpen(open => !open)}>
+                <span>{activeSection === 'mcq' ? 'MCQ' : 'Descriptive'} · Question {paperIndex + 1} of {paperCount}</span>
+                <span>{mobileMapOpen ? 'Close' : 'Questions'}</span><ChevronRight size={14} aria-hidden="true" />
+              </button>
+              <div id="practice-question-map" className="practice-question-map">
+              {hasMcqSection && <div className="online-practice-mcq-nav-panel">
+                <div className="practice-nav-section-heading practice-nav-mcq-heading"><span>MCQ</span></div>
+                <details className="practice-descriptive-nav-group" data-active={activeNavigatorSection === 'mcq'} open={navigatorExpansion.open === 'mcq'}>
+                  <summary aria-current={activeNavigatorSection === 'mcq' ? 'true' : undefined} onClick={event => toggleNavigatorSection(event, 'mcq')}><ChevronRight size={14} aria-hidden="true" /><span>MCQ</span><small>{mcqAllowsAnswerInput ? `${attendedMcqCount}/${mcqQuestions.length} answered` : 'Read only'}</small></summary>
+                <div className="online-practice-number-nav" aria-label="MCQ question numbers">
+                  {mcqQuestions.map((question, index) => <button type="button" key={question.id ?? index} disabled={hasPendingImages}
+                    aria-current={activeSection === 'mcq' && activeQuestionIndex === index ? 'step' : undefined}
+                    className={`is-${mcqQuestionStatuses[getMcqQuestionKey(question, index)] || 'not-viewed'}`}
+                    aria-label={`Question ${index + 1}`} onClick={() => navigatePaper(index)}>{index + 1}</button>)}
+                </div>
+                {mcqAllowsAnswerInput && <ExamQuestionStatusLegend answeredCount={attendedMcqCount} statuses={mcqQuestions.map((question, index) => mcqQuestionStatuses[getMcqQuestionKey(question, index)] || 'not-viewed')} />}
+                </details>
+              </div>}
+              {hasDescriptiveSection && <div className="online-practice-mcq-nav-panel">
+                <div className="practice-nav-section-heading"><span>Descriptive</span><strong>{descriptiveAllowsAnswerInput ? `${descriptiveAnswerCounts.answered} / ${descriptiveQuestions.length} answered` : 'On paper'}</strong></div>
+                <div className="practice-descriptive-nav-groups" aria-label="Descriptive question numbers">
+                  {descriptiveGroups.map(group => <details className="practice-descriptive-nav-group" key={group.key} data-active={activeNavigatorSection === 'descriptive-' + group.key} open={navigatorExpansion.open === 'descriptive-' + group.key}>
+                    <summary aria-current={activeNavigatorSection === 'descriptive-' + group.key ? 'true' : undefined} onClick={event => toggleNavigatorSection(event, 'descriptive-' + group.key)}><ChevronRight size={14} aria-hidden="true" /><span>{group.title}</span><small>{group.questions.length}</small></summary>
+                    <div className="online-practice-number-nav">
+                      {group.questions.map(question => {
+                        const index = descriptiveOrder.indexOf(question)
+                        return <button type="button" key={question.id ?? index} disabled={hasPendingImages}
+                          aria-current={activeSection === 'descriptive' && descriptiveIndex === index ? 'step' : undefined}
+                          className={`is-${descriptiveStatus(question)}`} aria-label={`Question ${descriptiveNumber(question)}, ${descriptiveStatus(question).replaceAll('-', ' ')}`}
+                          onClick={() => navigatePaper((hasMcqSection ? mcqQuestions.length : 0) + index)}>{descriptiveNumber(question)}</button>
                       })}
                     </div>
-
-                    <>
-                      <ExamQuestionStatusLegend answeredCount={attendedMcqCount} statuses={mcqQuestions.map((question, index) => mcqQuestionStatuses[getMcqQuestionKey(question, index)] || 'not-viewed')} />
-
-                    </>
-                  </div>
-                ) : null
-              ) : (
-                <DescriptiveQuestionNavigator groups={descriptiveGroups} questions={descriptiveQuestions} answers={descriptiveAnswers} navigationStatuses={descriptiveNavigationStatuses} activeIndex={descriptiveQuestions.indexOf(selectedDescriptive)} mode={descriptiveView} onMode={mode => { setDescriptiveView(mode); requestAnimationFrame(() => document.getElementById('practice-description-' + descriptiveIndex)?.scrollIntoView({ block: 'start', behavior: 'instant' })) }} onSelect={index=>selectDescriptiveQuestion(descriptiveOrder.indexOf(descriptiveQuestions[index]))} numberFor={descriptiveNumber} disabled={hasPendingImages} />
-              )}
-
-            </ExamWorkspaceNavigator>
+                  </details>)}
+                </div>
+              </div>}
+              </div>
+            </aside>
           </div>
           <ExamWorkspaceFooter
-            sectionId={activeSection}
+            sectionId="practice"
             questionNumber={activeSection === 'mcq' ? currentQuestionDisplayNumber : selectedDescriptive ? descriptiveNumber(selectedDescriptive) : 0}
             navigationVisible={activeSection === 'mcq' ? mcqAllowsAnswerInput && Boolean(currentQuestion) : descriptiveOrder.length > 0}
-            index={activeSection === 'mcq' ? activeQuestionIndex : descriptiveIndex}
-            total={activeSection === 'mcq' ? currentQuestions.length : descriptiveOrder.length}
+            index={paperIndex}
+            total={paperCount}
             flagged={activeSection === 'mcq' ? mcqQuestionStatuses[getMcqQuestionKey(currentQuestion, activeQuestionIndex)] === 'try-later' : descriptiveNavigationStatuses[selectedDescriptive?.id ?? descriptiveQuestions.indexOf(selectedDescriptive)] === 'try-later'}
             flagDisabled={hasPendingImages || (activeSection === 'mcq' ? isMcqLocked : isDescriptiveLocked)}
-            previousDisabled={hasPendingImages || (activeSection === 'mcq' ? activeQuestionIndex <= 0 : descriptiveIndex <= 0)}
-            nextDisabled={hasPendingImages || (activeSection === 'mcq' ? activeQuestionIndex >= currentQuestions.length - 1 : descriptiveIndex >= descriptiveOrder.length - 1)}
+            previousDisabled={hasPendingImages || paperIndex <= 0}
+            nextDisabled={hasPendingImages || paperIndex >= paperCount - 1}
             onFlag={() => {
               if (hasPendingImages) return
               if (activeSection === 'mcq') { markTryLater(); return }
@@ -1482,88 +1381,27 @@ function OnlinePracticeExamPage({ onExit, theme = 'light', onToggleTheme }) {
               const key = selectedDescriptive.id ?? descriptiveQuestions.indexOf(selectedDescriptive)
               setDescriptiveNavigationStatuses(current => ({ ...current, [key]: current[key] === 'try-later' ? 'viewed' : 'try-later' }))
             }}
-            onPrevious={() => activeSection === 'mcq' ? setActiveQuestionIndex(current => Math.max(0, current - 1)) : selectDescriptiveQuestion(descriptiveIndex - 1)}
-            onNext={() => activeSection === 'mcq' ? setActiveQuestionIndex(current => Math.min(currentQuestions.length - 1, current + 1)) : selectDescriptiveQuestion(descriptiveIndex + 1)}
-          >{shouldShowMcqSubmit && mcqAllowsAnswerInput ? (
-                        <button type="button" className="online-practice-submit-mcq-btn" onClick={() => openSubmitModal('mcq')} disabled={hasPendingImages || isMcqSubmitted || isAssessmentSubmitted}>
-                          {isMcqSubmitted ? 'MCQ submitted' : isMcqFinalSubmit ? 'Submit assessment' : 'Submit MCQ'}
-                        </button>
-                      ) : null}
-{shouldShowMcqSubmit && !mcqAllowsAnswerInput ? (
-                <button type="button" className="online-practice-submit-mcq-btn online-practice-submit-assessment-btn" onClick={() => openSubmitModal('mcq')} disabled={hasPendingImages || isMcqSubmitted || isAssessmentSubmitted}>
-                  {isMcqSubmitted ? 'MCQ submitted' : isMcqFinalSubmit ? 'Submit assessment' : 'Submit MCQ'}
-                </button>
-              ) : null}
-{shouldShowDescriptiveSubmit ? (
-                <button type="button" className="online-practice-submit-mcq-btn online-practice-submit-assessment-btn" onClick={() => openSubmitModal('descriptive')} disabled={hasPendingImages || isDescriptiveSubmitted || isAssessmentSubmitted}>
-                  {isAssessmentSubmitted ? 'Assessment submitted' : isDescriptiveSubmitted ? 'Descriptive submitted' : isDescriptiveFinalSubmit ? 'Submit assessment' : 'Submit descriptive'}
-                </button>
-              ) : null}</ExamWorkspaceFooter>
+            onPrevious={() => navigatePaper(paperIndex - 1)}
+            onNext={() => navigatePaper(paperIndex + 1)}
+          ><button type="button" className="online-practice-submit-mcq-btn" data-review-label="Submit practice exam" onClick={openSubmitModal} disabled={hasPendingImages || isAssessmentSubmitted || !paperCount}>Submit practice exam</button></ExamWorkspaceFooter>
         </section>
       )}
 
-      {submitModal ? (
-        <div className="online-practice-submit-overlay" role="presentation">
-          <section className={`online-practice-submit-modal is-${submitModal.phase}`} role="dialog" aria-modal="true" aria-labelledby="online-practice-submit-title">
-            {submitModal.phase === 'success' ? (
-              <>
-                <span className="online-practice-submit-success-icon" aria-hidden="true">
-                  <CheckCircle2 size={34} strokeWidth={2.4} />
-                </span>
-                <h2 id="online-practice-submit-title">{submitModalCopy.success}</h2>
-                <p>
-                  {submitModal.isFinal
-                    ? 'Redirecting to My Assessment.'
-                    : submitModal.section === 'mcq'
-                      ? 'Opening the descriptive section now.'
-                      : 'Opening the MCQ section now.'}
-                </p>
-              </>
-            ) : (
-              <>
-                <h2 id="online-practice-submit-title">{submitModal.isFinal ? 'Review assessment' : 'Review section'}</h2>
-                <p>{submitModalCopy.message}</p>
-                {descriptiveAllowsAnswerInput && (submitModal?.isFinal || submitModal?.section === 'descriptive') && (descriptiveAnswerCounts.partial + descriptiveAnswerCounts.unanswered > 0) && <p>Some descriptive answers are incomplete. You can still submit.</p>}
-                {attemptSaveError && <p role="alert">{attemptSaveError}</p>}
-
-                <div className="online-practice-submit-summary" aria-label="Submission summary">
-                  <span>
-                    <em>Assessment</em>
-                    <strong>{assessment?.name || assessment?.assessmentName || 'Assessment'}</strong>
-                  </span>
-                  <span>
-                    <em>Exam Type</em>
-                    <strong>{assessment?.examType || '-'}</strong>
-                  </span>
-                  <span>
-                    <em>Questions</em>
-                    <strong>{submitModalCopy.questions}</strong>
-                  </span>
-                  <span>
-                    <em>Marks</em>
-                    <strong>{submitModalCopy.marks}</strong>
-                  </span>
-                  {submitModalCopy.answered ? (
-                    <span className="is-wide">
-                      <em>Answer progress</em>
-                      <strong>{submitModalCopy.answered}</strong>
-                    </span>
-                  ) : null}
-                </div>
-
-                <div className="online-practice-submit-actions">
-                  <button type="button" className="is-secondary" onClick={closeSubmitModal}>
-                    Return to questions
-                  </button>
-                  <button type="button" onClick={confirmSubmit} disabled={hasPendingImages}>
-                    {submitModal.isFinal ? 'Submit assessment' : submitModal.section === 'mcq' ? 'Submit MCQ section' : 'Submit descriptive section'}
-                  </button>
-                </div>
-              </>
-            )}
-          </section>
-        </div>
-      ) : null}
+      {submitModal && <SaveChangesDialog theme={theme} className="practice-submit-dialog"
+        title={submitModal.phase === 'success' ? submitModalCopy.success : 'Review practice exam'}
+        description={submitModal.phase === 'success' ? 'Returning to My assessments.' : submitModalCopy.message}
+        onCancel={closeSubmitModal} showCancel={submitModal.phase !== 'success'} cancelLabel="Continue exam"
+        onSave={submitModal.phase === 'confirm' ? confirmSubmit : undefined} saveLabel="Submit practice exam" saveDisabled={hasPendingImages}
+        error={attemptSaveError}>
+        {submitModal.phase === 'confirm' && <>
+          <p>{shouldShowRemainingTime ? `Time remaining: ${durationDisplay}` : 'Untimed practice exam'}</p>
+          <div className="practice-submit-summary">
+            {hasMcqSection && <p><strong>MCQ</strong><span>{mcqAnswerSummary}</span></p>}
+            {hasDescriptiveSection && <p><strong>Descriptive</strong><span>{descriptiveAnswerSummary || 'Answers are written on paper. Submitting closes access to the questions.'}</span></p>}
+          </div>
+          <p>You may submit with unanswered questions, or continue the exam to complete them.</p>
+        </>}
+      </SaveChangesDialog>}
 
       {isExitModalOpen ? (
         <div

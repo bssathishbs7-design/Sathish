@@ -1735,3 +1735,43 @@ Create blueprint now opens an independent planner: distribution, cognition, ques
 ## 2026-11-23 - Guided faculty assignment sections
 
 - Assign entry now has Subject & category, Activity details and Assign to students collapsible steps with Continue validation, summaries and completion indicators. Subject/category changes confirm before clearing activity details; actual successful assignments supply recent category choices.
+
+## 2026-11-30 - Submit practice exams once
+
+- Online practice MCQ, descriptive and hybrid exams now display one continuous question paper, with MCQ followed by descriptive questions and a shared question navigator. Section-switching tabs and separate section submissions are removed.
+- One Submit practice exam action reviews and submits the whole attempt; all sections remain editable until final submission. Proctored exam navigation and submission rules are unchanged.
+
+## 2026-11-30 - Practice question display modes
+
+- Added a compact Single question / All questions control below Exam overview, including in the mobile Questions drawer. All questions remains the default. Switching views preserves the active question, answers and review flags; navigation crosses the whole exam and submission remains a single final action.
+
+## 2026-11-30 - Start practice exams in fullscreen
+
+- Start Exam requests fullscreen for practice exams by default. Students can leave fullscreen with the header toggle; unsupported or denied requests allow practice to continue in the normal window.
+
+
+## 2026-11-30 - Default practice exams to Single question
+
+- Practice exams now open in Single question view. Students can still select All questions from Exam overview.
+
+
+## 2026-11-30 - Keep Practice question navigation visible
+
+- Practice exams show one compact question navigator above questions on narrow screens and beside questions on wide screens. The Questions popup is removed for Practice; labelled MCQ/Descriptive rows and the view toggle remain directly available in both orientations.
+
+## 2026-11-30 - Collapsible descriptive navigation
+
+- Descriptive section headings in the Practice navigator now expand or collapse their question-number menus. The selected question's section opens when navigation changes sections.
+
+
+## 2026-11-30 - Automatic and manual Practice accordions
+
+- MCQ and descriptive question sections now share an exclusive accordion: the active section opens when navigation or scrolling reaches a different section. Manual open/close choices remain until that section changes. MCQ status blocks are replaced by one compact progress line.
+
+## 2026-11-30 - Mobile practice question map
+
+- Mobile practice exams start with a compact question-map control. Students can expand the map inline and selecting a question closes it again to prioritise the question. Progress is shown in this control above the paper.
+
+## 2026-11-30 - Proctored inline question map
+
+- Phone and tablet proctored exams now expose an inline question-map control above the paper. Selecting a question closes the map. Existing section access restrictions, submission and violation recovery remain in place.

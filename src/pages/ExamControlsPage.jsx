@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
+import { examControlsRoster } from '../services/examControlsRoster'
 import { createPortal } from 'react-dom'
 import { Activity, ArrowLeft, CalendarDays, CheckCircle2, Clock3, FileText, Info, Monitor, Search, ShieldCheck, TimerReset } from 'lucide-react'
 import PageNavigationHeader from '../components/PageNavigationHeader'
@@ -427,7 +428,9 @@ function ExamControlsPage({ onNavigate }) {
     ? ['descriptive', 'mcq']
     : ['mcq', 'descriptive']
 
-  const assignedStudents = assessment?.students?.length ? assessment.students : CONTROL_STUDENTS
+  const assignedStudents = useMemo(() => examControlsRoster(assessment, [
+    studentSessions?.[assessmentId], controlState, submissionStatuses?.[assessmentId],
+  ], CONTROL_STUDENTS), [assessment, assessmentId, studentSessions, controlState, submissionStatuses])
   const students = useMemo(() => assignedStudents.map((student) => {
     const state = controlState[student.id] || {}
     const storedExtension = studentTimeExtensions?.[assessmentId]?.[student.id] || {}
@@ -476,10 +479,10 @@ function ExamControlsPage({ onNavigate }) {
           ? 'In progress'
           : 'Waiting'
     const persistedStatus = state.overallStatus || ''
-    const overallStatus = !isPresent
-      ? 'Absent'
-      : isInvigilatorLockActive
-        ? 'Violation'
+    const overallStatus = isInvigilatorLockActive
+      ? 'Violation'
+      : !isPresent
+        ? 'Absent'
         : submittedStatus
           ? completedSubmissionStatus
           : hasSubmissionAfterExtension
@@ -492,6 +495,7 @@ function ExamControlsPage({ onNavigate }) {
 
     return {
       ...student,
+      heartbeat: state.heartbeat || null,
       attendance: isPresent ? 'P' : 'A',
       startTime,
       extensionMinutes,
@@ -1208,6 +1212,7 @@ const renderResumeExtendButton = (student, section = '') => {
 
   const getOverallStatusLabel = (student) => {
     const statusText = String(student.overallStatus || '').toLowerCase()
+    if (student.invigilatorLock?.active) return 'Violation'
     if (student.attendance !== 'P' || statusText.includes('absent')) return 'Absent'
     if (statusText.includes('locked') || statusText.includes('violation') || statusText.includes('fullscreen violation')) {
       return 'Violation'
@@ -1219,6 +1224,7 @@ const renderResumeExtendButton = (student, section = '') => {
 
   const getOverallStatusClassName = (student) => {
     const statusText = String(student.overallStatus || '').toLowerCase()
+    if (student.invigilatorLock?.active) return 'violation'
     if (student.attendance !== 'P' || statusText.includes('absent')) return 'absent'
     if (statusText === 'completed due to fullscreen violation limit') return 'violation'
     if (statusText.includes('locked') || statusText.includes('fullscreen violation') || statusText.includes('violation')) return 'violation'
@@ -1265,6 +1271,10 @@ const renderResumeExtendButton = (student, section = '') => {
 
     const section = splitOrder[sectionIndex]
     const sectionConfig = getSectionConfig(section)
+    const reportedStart = Number(student.heartbeat?.activeSequenceStartedAt)
+    if (student.heartbeat?.activeSection === section && Number.isFinite(reportedStart) && reportedStart > 0) {
+      sectionStartAt = reportedStart
+    }
     const sectionBaseEndAt = sectionStartAt + toMs(sectionConfig.duration)
     const sectionExtensionEndAt = Math.max(
       sectionBaseEndAt + toMs(sectionConfig.extensionMinutes),
@@ -1287,6 +1297,18 @@ const renderResumeExtendButton = (student, section = '') => {
     if (student.attendance !== 'P') return { base: '-', extension: '', mode: 'empty', title: 'Student absent' }
     if (!student.startTime) return { base: '-', extension: '', mode: 'empty', title: 'Student has not logged in' }
     if (student.hasSubmissionAfterExtension) return { base: '00:00', extension: '', mode: 'done', title: 'Exam submitted' }
+    const reportedSection = student.heartbeat?.activeSection
+    const reportedIndex = splitOrder.indexOf(reportedSection)
+    const sectionKey = splitOrder[sectionIndex]
+    if (student.heartbeat?.[sectionKey === 'mcq' ? 'isMcqSubmitted' : 'isDescriptiveSubmitted'] || (reportedIndex >= 0 && sectionIndex < reportedIndex)) {
+      return { base: 'Completed', extension: '', mode: 'done', title: 'Section submitted' }
+    }
+    if (reportedIndex >= 0 && sectionIndex > reportedIndex) {
+      return { base: 'Waiting', extension: '', mode: 'waiting', title: 'Waiting for the active section to finish' }
+    }
+    if (reportedIndex === sectionIndex && !(Number(student.heartbeat?.activeSequenceStartedAt) > 0)) {
+      return { base: '-', extension: '', mode: 'base', title: 'Section active; waiting for its timer update' }
+    }
 
     const sectionWindow = getSplitSectionWindow(student, sectionIndex)
     if (!sectionWindow) return { base: '-', extension: '', mode: 'empty', title: 'Timer unavailable' }
@@ -1336,7 +1358,14 @@ const renderResumeExtendButton = (student, section = '') => {
 
   const getSplitSectionStatus = (student, sectionIndex) => {
     const statusText = String(student.overallStatus || '').toLowerCase()
+    if (student.invigilatorLock?.active && !student.startTime) return { label: 'Violation', className: 'violation' }
     if (student.attendance !== 'P' || statusText.includes('absent')) return { label: 'Absent', className: 'absent' }
+    const sectionKey = splitOrder[sectionIndex]
+    const reportedIndex = splitOrder.indexOf(student.heartbeat?.activeSection)
+    if (student.hasSubmissionAfterExtension || student.heartbeat?.[sectionKey === 'mcq' ? 'isMcqSubmitted' : 'isDescriptiveSubmitted'] || (reportedIndex >= 0 && sectionIndex < reportedIndex)) return { label: 'Completed', className: 'completed' }
+    if (reportedIndex === sectionIndex) return isStudentViolationActive(student)
+      ? { label: 'Violation', className: 'violation' }
+      : { label: 'In Progress', className: 'in-progress' }
 
     const parts = getSplitSectionLiveDurationParts(student, sectionIndex)
     if (parts.mode === 'waiting') return { label: 'Waiting', className: 'waiting' }
@@ -1356,6 +1385,7 @@ const renderResumeExtendButton = (student, section = '') => {
 
   const getStudentActiveSplitSection = (student) => {
     if (!isSplitHybrid || student.attendance !== 'P') return ''
+    if (splitOrder.includes(student.heartbeat?.activeSection)) return student.heartbeat.activeSection
     const activeIndex = splitOrder.findIndex((section, sectionIndex) => {
       const parts = getSplitSectionLiveDurationParts(student, sectionIndex)
       return ['base', 'base-plus-extension', 'extension'].includes(parts.mode)
