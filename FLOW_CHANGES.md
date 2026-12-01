@@ -1775,3 +1775,7 @@ Create blueprint now opens an independent planner: distribution, cognition, ques
 ## 2026-11-30 - Proctored inline question map
 
 - Phone and tablet proctored exams now expose an inline question-map control above the paper. Selecting a question closes the map. Existing section access restrictions, submission and violation recovery remain in place.
+
+## 2026-12-01 ? Assessment filters
+- All five tabs show compact filters by default. Selections filter immediately; Filter, Reset and Apply buttons are removed.
+- Draft and Approval Queue support mode, supervision and exam type filtering. Status choices match the active stage. Tab changes reset filters to All.

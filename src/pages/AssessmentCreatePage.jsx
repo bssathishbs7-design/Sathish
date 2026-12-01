@@ -102,7 +102,7 @@ const PUBLISHED_FILTER_DEFAULTS = {
 const PUBLISHED_FILTER_GROUPS = [
   {
     key: 'mode',
-    label: 'Exam Mode',
+    label: 'Exam mode',
     options: [
       { value: 'all', label: 'All Modes' },
       { value: 'online', label: 'Online' },
@@ -111,7 +111,7 @@ const PUBLISHED_FILTER_GROUPS = [
   },
   {
     key: 'status',
-    label: 'Exam Status',
+    label: 'Exam status',
     options: [
       { value: 'all', label: 'All Status' },
       { value: 'live', label: 'Live' },
@@ -121,7 +121,7 @@ const PUBLISHED_FILTER_GROUPS = [
   },
   {
     key: 'supervision',
-    label: 'Supervision Type',
+    label: 'Supervision type',
     options: [
       { value: 'all', label: 'All Types' },
       { value: 'practice', label: 'Practice Exam' },
@@ -130,7 +130,7 @@ const PUBLISHED_FILTER_GROUPS = [
   },
   {
     key: 'examType',
-    label: 'Exam Type',
+    label: 'Exam type',
     options: [
       { value: 'all', label: 'All Exam Types' },
       { value: 'mcq', label: 'MCQ' },
@@ -472,6 +472,27 @@ const getDraftValue = (draft, ...keys) => {
   return ''
 }
 
+/** Match flat assessments or nested draft/approval setup against common filters.
+ * @param {Object} record Assessment with optional setup data.
+ * @param {{mode: string, supervision: string, examType: string}} filters Selected values; all bypasses a field.
+ * @returns {boolean} Whether all selected attributes match.
+ */
+const matchesAssessmentAttributes = (record, filters) => {
+  const mode = String(getDraftValue(record, 'examDeliveryMode', 'examMode', 'assessmentMode')).toLowerCase()
+  const supervision = String(getDraftValue(record, 'supervisionType')).toLowerCase()
+  const examType = String(getDraftValue(record, 'examType')).toLowerCase()
+  return (filters.mode === 'all' || mode === filters.mode)
+    && (filters.supervision === 'all' || supervision.includes(filters.supervision))
+    && (filters.examType === 'all' || examType === filters.examType)
+}
+
+/** Return status choices relevant to the active lifecycle stage. */
+const assessmentStatusOptions = (tab) => {
+  const statuses = tab === 'approval-queue' ? ['Pending', 'Approved', 'Rejected']
+    : tab === 'draft' ? ['Draft'] : tab === 'published' ? ['Live', 'Upcoming'] : ['Completed']
+  return [{ value: 'all', label: 'All statuses' }, ...statuses.map(label => ({ value: label.toLowerCase(), label }))]
+}
+
 const renderAssessmentAssignment = record => {
   const year = getDraftValue(record, 'assignYear', 'year')
   const group = getDraftValue(record, 'assignGroup', 'sgt')
@@ -686,7 +707,6 @@ export default function AssessmentCreatePage({ onNavigate, onAlert, approvalQueu
   const [scheduleNow, setScheduleNow] = useState(() => new Date())
   const [publishedSearchValue, setPublishedSearchValue] = useState('')
   const [publishedFilters, setPublishedFilters] = useState(PUBLISHED_FILTER_DEFAULTS)
-  const [isPublishedFilterOpen, setIsPublishedFilterOpen] = useState(false)
   const [publishedActionModal, setPublishedActionModal] = useState(null)
   const [activeAssessmentTab, setActiveAssessmentTab] = useState(() => {
     const requestedTab = window.localStorage.getItem(ASSESSMENT_CREATE_INITIAL_TAB_KEY)
@@ -712,7 +732,7 @@ export default function AssessmentCreatePage({ onNavigate, onAlert, approvalQueu
   const isPendingAssessment = record => record.activityType === 'Assessment' && record.approvalStatus === 'Pending Approval'
   const visibleDraftAssessments = draftAssessments.filter(draft => !approvalAssessments.some(record => record.setup.assessmentId === (draft.setup?.assessmentId || draft.id)))
   const approvalStage = record => record.approvalStatus === 'Approved' ? 'approved' : /reject/i.test(record.approvalStatus || '') ? 'rejected' : 'pending'
-  const activeApprovalAssessments = approvalAssessments.filter(record => (publishedFilters.status === 'all' || approvalStage(record) === publishedFilters.status) && [record.assessmentName, record.activityName, assessmentDisplayId(record)].join(' ').toLowerCase().includes(publishedSearchValue.trim().toLowerCase()))
+  const activeApprovalAssessments = approvalAssessments.filter(record => matchesAssessmentAttributes(record, publishedFilters) && (publishedFilters.status === 'all' || approvalStage(record) === publishedFilters.status) && [record.assessmentName, record.activityName, assessmentDisplayId(record)].join(' ').toLowerCase().includes(publishedSearchValue.trim().toLowerCase()))
   const metrics = assessmentMetrics.map((metric) => (
     metric.tone === 'draft'
       ? { ...metric, count: visibleDraftAssessments.length }
@@ -752,7 +772,7 @@ export default function AssessmentCreatePage({ onNavigate, onAlert, approvalQueu
       getDraftValue(draft, 'updatedAt', 'savedAt', 'createdAt'),
     ].filter(Boolean).join(' ').toLowerCase()
 
-    return !hasPublishedSearch || searchText.includes(publishedSearchValue.trim().toLowerCase())
+    return matchesAssessmentAttributes(draft, publishedFilters) && (!hasPublishedSearch || searchText.includes(publishedSearchValue.trim().toLowerCase()))
   })
   const filterAssessmentCards = (assessments) => assessments.filter((assessment) => {
     const scheduleStatus = getPublishedAssessmentScheduleStatus(assessment, scheduleNow)
@@ -791,13 +811,11 @@ export default function AssessmentCreatePage({ onNavigate, onAlert, approvalQueu
   const clearPublishedSearchFilters = () => {
     setPublishedSearchValue('')
     setPublishedFilters(PUBLISHED_FILTER_DEFAULTS)
-    setIsPublishedFilterOpen(false)
   }
 
   const handleAssessmentTabChange = (tabKey) => {
     setActiveAssessmentTab(tabKey)
     setPublishedFilters(PUBLISHED_FILTER_DEFAULTS)
-    setIsPublishedFilterOpen(false)
   }
 
   const renderAssessmentSearchToolbar = () => (
@@ -811,49 +829,20 @@ export default function AssessmentCreatePage({ onNavigate, onAlert, approvalQueu
           onChange={(event) => setPublishedSearchValue(event.target.value)}
         />
       </label>
-      <span className="assessment-create-published-filter-wrap">
-        <button
-          type="button"
-          className={`assessment-create-published-filter-btn ${hasPublishedFilter ? 'is-active' : ''}`.trim()}
-          onClick={() => setIsPublishedFilterOpen((current) => !current)}
-          aria-expanded={isPublishedFilterOpen}
-        >
-          <ListFilter size={15} strokeWidth={2.3} />
-          Filter
-          {hasPublishedFilter ? <em>{activePublishedFilterCount}</em> : null}
-        </button>
-        {isPublishedFilterOpen ? (
-          <span className="assessment-create-published-filter-popover" role="dialog" aria-label="Assessment filters">
-            {(activeAssessmentTab === 'approval-queue' ? [{ key: 'status', label: 'Status', options: [{value:'all',label:'All'}, {value:'pending',label:'Pending'}, {value:'approved',label:'Approved'}, {value:'rejected',label:'Rejected'}] }] : PUBLISHED_FILTER_GROUPS).map((group) => (
-              <label key={group.key}>
-                <span>{group.label}</span>
-                <span className="assessment-filter-select">
-                <select
-                  value={publishedFilters[group.key]}
-                  onChange={(event) => {
-                    const nextValue = event.target.value
-                    setPublishedFilters((current) => ({ ...current, [group.key]: nextValue }))
-                  }}
-                >
-                  {group.options.map((option) => (
-                    <option key={option.value} value={option.value}>{option.label}</option>
-                  ))}
-                </select>
-                <ChevronDown size={16} aria-hidden="true" />
-                </span>
-              </label>
-            ))}
-            <span className="assessment-create-published-filter-actions">
-              <button type="button" onClick={() => setPublishedFilters(PUBLISHED_FILTER_DEFAULTS)}>
-                Reset
-              </button>
-              <button type="button" className="is-primary" onClick={() => setIsPublishedFilterOpen(false)}>
-                Apply
-              </button>
+      <div className="assessment-filter-row" role="group" aria-label="Assessment filters">
+        <span className="assessment-filter-heading"><ListFilter size={16} aria-hidden="true" />Filter</span>
+        {PUBLISHED_FILTER_GROUPS.map((group) => {
+          const options = group.key === 'status' ? assessmentStatusOptions(activeAssessmentTab) : group.options
+          return <label key={group.key}>
+            <span className="assessment-filter-select">
+              <select aria-label={group.label} value={publishedFilters[group.key]} onChange={(event) => setPublishedFilters((current) => ({ ...current, [group.key]: event.target.value }))}>
+                {options.map((option) => <option key={option.value} value={option.value}>{option.value === 'all' ? `Select ${group.label.toLowerCase()}` : option.label}</option>)}
+              </select>
+              <ChevronDown size={16} aria-hidden="true" />
             </span>
-          </span>
-        ) : null}
-      </span>
+          </label>
+        })}
+      </div>
       <AssessmentViewMenu value={cardView} onChange={setCardView} />
       {(hasPublishedSearch || hasPublishedFilter) ? (
         <button type="button" className="assessment-create-published-clear-btn" onClick={clearPublishedSearchFilters}>
@@ -1234,7 +1223,7 @@ export default function AssessmentCreatePage({ onNavigate, onAlert, approvalQueu
               </AssessmentCardCollection>
             ) : visibleDraftAssessments.length ? (
               <div className="assessment-create-placeholder">
-                <p>No draft assessments match your search.</p>
+                <p>No draft assessments match your search or filters.</p>
               </div>
             ) : (
               <div className="assessment-create-placeholder">
@@ -1325,7 +1314,7 @@ export default function AssessmentCreatePage({ onNavigate, onAlert, approvalQueu
               </AssessmentCardCollection>
                 ) : (
                   <div className="assessment-create-placeholder">
-                    <p>No published assessments match your search.</p>
+                    <p>No published assessments match your search or filters.</p>
                   </div>
                 )}
               </>
@@ -1418,7 +1407,7 @@ export default function AssessmentCreatePage({ onNavigate, onAlert, approvalQueu
                 </AssessmentCardCollection>
               ) : (
                 <div className="assessment-create-placeholder">
-                  <p>No evaluation assessments match your search.</p>
+                  <p>No evaluation assessments match your search or filters.</p>
                 </div>
               )
             ) : (
@@ -1485,7 +1474,7 @@ export default function AssessmentCreatePage({ onNavigate, onAlert, approvalQueu
                 </AssessmentCardCollection>
               ) : (
                 <div className="assessment-create-placeholder">
-                  <p>No result assessments match your search.</p>
+                  <p>No result assessments match your search or filters.</p>
                 </div>
               )
             ) : (

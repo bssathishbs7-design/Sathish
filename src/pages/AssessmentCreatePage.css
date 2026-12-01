@@ -1,10 +1,8 @@
 /* Assessment management: a single scoped layout, shared Medsy tokens. */
 .assessment-create-theme.assessment-create-theme.assessment-create-theme.assessment-create-theme {
-  .assessment-create-published-filter-popover label { display: grid; gap: var(--s-1); min-width: 0; }
   .assessment-filter-select { position: relative; display: block; width: 100%; }
   .assessment-filter-select select { appearance: none; height: 40px; min-height: 40px; padding: var(--s-2) var(--s-6) var(--s-2) var(--s-3); font-size: 13px; line-height: 1.5; background-image: none; }
   .assessment-filter-select > svg { position: absolute; right: var(--s-3); top: 50%; transform: translateY(-50%); color: var(--text-body); pointer-events: none; }
-  .assessment-create-published-filter-actions button { height: 40px; margin: 0; }
 }
 .assessment-create-theme.assessment-create-theme.assessment-create-theme.assessment-create-theme {
   --text-muted: var(--activity-text-body);
@@ -34,8 +32,6 @@
   .assessment-create-published-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
   .assessment-create-published-toolbar { display: contents; }
   .assessment-create-published-search input { font-size: 14px; }
-  .assessment-create-published-filter-popover { grid-column: 1 / -1; grid-row: 2; grid-template-columns: repeat(4,minmax(0,1fr)) auto; align-items: end; gap: var(--s-3); overflow: visible; padding: var(--s-3) 0 0; }
-  .assessment-create-published-filter-actions { grid-column: auto; display: flex; align-items: center; gap: var(--s-2); padding: 0; }
   .assessment-create-draft-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,340px),1fr)); align-items: stretch; align-content: start; gap: var(--s-3); padding: 0; overflow: visible; max-height: none; }
   .assessment-create-draft-card { display: flex; flex-direction: column; align-items: stretch; width: 100%; max-width: none; min-width: 0; height: 100%; min-height: 0; gap: var(--s-3); padding: var(--s-4); border: 1px solid var(--border);  border-radius: var(--r); background: var(--activity-card-fill); color: var(--text-body); box-shadow: var(--activity-shadow); transition: transform var(--dur-hover) var(--ease-standard),box-shadow var(--dur-hover) var(--ease-standard),border-color var(--dur-hover) var(--ease-standard); }
   .assessment-create-draft-card:is(:hover,:focus-within) { transform: translateY(-2px); border-color: var(--stage-accent); box-shadow: var(--activity-hover-shadow); }
@@ -125,10 +121,8 @@
 @media(max-width:767px) { .assessment-create-theme.assessment-create-theme.assessment-create-theme.assessment-create-theme { .lb-page-head,.assessment-create-draft-grid { grid-template-columns: minmax(0,1fr); } .assessment-create-draft-shell { padding: var(--s-3); } } }
 .assessment-create-theme.assessment-create-theme.assessment-create-theme.assessment-create-theme .assessment-create-tab { justify-content: flex-start; }
 .assessment-create-theme.assessment-create-theme.assessment-create-theme.assessment-create-theme {
-  .assessment-create-published-filter-wrap { display: contents; }
   .assessment-create-card-heading > :is(h2,.assessment-create-published-title) { grid-column: 1; grid-row: 1; }
   .assessment-create-published-search { grid-column: 2; grid-row: 1; }
-  .assessment-create-published-filter-btn { grid-column: 3; grid-row: 1; }
   .assessment-create-published-clear-btn { grid-column: 4; grid-row: 1; }
   .assessment-create-tab { height: 72px; width: 100%; max-width: none; margin: 0; }
 }
@@ -137,13 +131,9 @@
     .assessment-create-card-heading { grid-template-columns: minmax(0,1fr) auto auto; }
     .assessment-create-card-heading > :is(h2,.assessment-create-published-title) { grid-column: 1 / -1; }
     .assessment-create-published-search { grid-column: 1; grid-row: 2; }
-    .assessment-create-published-filter-btn { grid-column: 2; grid-row: 2; }
     .assessment-create-published-clear-btn { grid-column: 3; grid-row: 2; }
-    .assessment-create-published-filter-popover { grid-row: 3; grid-template-columns: repeat(2,minmax(0,1fr)); }
-    .assessment-create-published-filter-actions { grid-column: 1 / -1; justify-content: flex-end; }
   }
 }
-@media(max-width:479px) { .assessment-create-theme.assessment-create-theme.assessment-create-theme.assessment-create-theme .assessment-create-published-filter-popover { grid-template-columns: minmax(0,1fr); } }
 .assessment-create-theme.assessment-create-theme.assessment-create-theme.assessment-create-theme .assessment-create-tab .my-skills-metric-card-copy > span { text-transform: none; letter-spacing: normal; }
 
 .assessment-create-draft-delete:disabled { opacity: .45; cursor: not-allowed; }
@@ -202,3 +192,30 @@
 .assessment-pdf-spinner { animation: assessment-pdf-spin calc(var(--dur-reveal) * 2) var(--ease-standard) infinite; }
 @keyframes assessment-pdf-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .assessment-pdf-spinner { animation: none; } }
+
+/* Compact filters stay visible across assessment stages. */
+.assessment-create-theme.assessment-create-theme.assessment-create-theme.assessment-create-theme {
+  .assessment-filter-row { display: grid; grid-column: 1 / -1; grid-row: 2; grid-template-columns: max-content repeat(4,minmax(0,1fr)); align-items: center; gap: var(--s-2); min-width: 0; padding: var(--s-3); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface-mist); }
+  .assessment-filter-heading { display: inline-flex; align-items: center; gap: var(--s-1); padding-right: var(--s-2); color: var(--text-body); font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .assessment-filter-heading svg { flex-shrink: 0; }
+  .assessment-filter-row label { display: grid; gap: var(--s-1); min-width: 0; color: var(--text-muted); font: 500 var(--fs-micro)/1.5 var(--f-body); }
+  .assessment-filter-row select { width: 100%; height: calc(var(--s-4) * 2 + var(--s-1)); min-height: 0; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); color: var(--text-body); font-family: var(--f-body); cursor: pointer; }
+  .assessment-filter-row select:hover { border-color: var(--forest); }
+  .assessment-filter-row select:active { transform: translateY(1px); transition: none; }
+  .assessment-view-menu { grid-column: 3; grid-row: 1; }
+}
+@media(max-width:1023px) {
+  .assessment-create-theme.assessment-create-theme.assessment-create-theme.assessment-create-theme .assessment-create-card-heading:has(.assessment-view-menu) {
+    grid-template-columns: minmax(0,1fr) auto auto;
+    .assessment-create-published-search { grid-column: 1; grid-row: 2; }
+    .assessment-view-menu { grid-column: 2; grid-row: 2; }
+    .assessment-create-published-clear-btn { grid-column: 3; grid-row: 2; }
+    .assessment-filter-row { grid-row: 3; grid-template-columns: max-content repeat(4,minmax(180px,1fr)); overflow-x: auto; }
+  }
+}
+@media(max-width:767px) {
+  .assessment-create-theme.assessment-create-theme.assessment-create-theme.assessment-create-theme .assessment-filter-row select { height: calc(var(--s-4) * 2 + var(--s-3)); }
+}
+@media(prefers-reduced-motion:reduce) {
+  .assessment-create-theme .assessment-filter-row select:active { transform: none; }
+}
