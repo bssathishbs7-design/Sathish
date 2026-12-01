@@ -1779,3 +1779,20 @@ Create blueprint now opens an independent planner: distribution, cognition, ques
 ## 2026-12-01 ? Assessment filters
 - All five tabs show compact filters by default. Selections filter immediately; Filter, Reset and Apply buttons are removed.
 - Draft and Approval Queue support mode, supervision and exam type filtering. Status choices match the active stage. Tab changes reset filters to All.
+
+## 2026-12-01 ? Question analytics sections
+- Overall question analysis uses independently collapsible assessment sections, with the first section open initially. Headers retain section average marks, percentage and evaluated student count when closed. Pending section evaluations are excluded from averages.
+
+
+## 2026-12-01 ? Evaluation safeguards and export
+- Published or review-pending evaluations and threshold settings are read-only. Threshold changes require valid, complete ranges before saving.
+- Evaluation download now exports the full roster as a formatted Excel workbook, independent of the visible filters.
+
+
+## 2026-12-01 ? Student result review and download
+- Incomplete results show a pending state instead of a failed score. Exit returns to the result entry point.
+- Download creates a complete result PDF regardless of collapsed sections, including question review and coverage data.
+
+
+## 2026-12-01 ? Report download formats
+- Overall analytics and evaluation share a Download report menu offering PDF and Excel. Both export the full report independent of visible filters.

@@ -1,10 +1,11 @@
+import ReportDownloadMenu from './ReportDownloadMenu'
+import AssessmentQuestionSections from './AssessmentQuestionSections'
 import SkillFocusCoverageGraph from './SkillFocusCoverageGraph'
 import {
   AlertTriangle,
   ArrowLeft,
   Award,
   ClipboardCheck,
-  Download,
   FileQuestion,
   GraduationCap,
   LogOut,
@@ -81,7 +82,7 @@ function MasteryGaugeGraph({ items }) {
               return item.percentage > 0 ? <circle key={item.label} className={`aoa-mastery-segment ${activeSegment.label === item.label ? 'is-active' : ''}`} style={{ '--segment-color': item.color }} cx="110" cy="110" r="78" pathLength="100" strokeDasharray={`${segmentLength} ${100 - segmentLength}`} strokeDashoffset={-item.start} tabIndex="0" onMouseEnter={() => setHoverLabel(item.label)} onMouseLeave={() => setHoverLabel(null)} onFocus={() => setHoverLabel(item.label)} onBlur={() => setHoverLabel(null)}><title>{`${item.displayLabel}: ${item.value} questions · ${item.percentage}%`}</title></circle> : null
             })}
           </svg>
-          <div className="aoa-mastery-reading"><span>Your mastery</span><strong>{activeSegment.percentage}%</strong></div>
+          <div className="aoa-mastery-reading"><span>Question coverage</span><strong>{activeSegment.percentage}%</strong></div>
           {hoverLabel && <div className="aoa-mastery-tooltip" role="status"><strong>{activeSegment.displayLabel}</strong><span>{activeSegment.value} question{activeSegment.value === 1 ? '' : 's'} · {activeSegment.percentage}%</span></div>}
         </div>
       </div>
@@ -351,10 +352,10 @@ function SkillFocusGraph({ items, coverage = false, showAll = false, label = 'Sk
 }
 
 /** swapFunctionSkillVisuals displays skill progress tiles and a cognitive coverage chart. */
-export function AssessmentAnalyticsGraphGrid({ tagAnalytics, bloomThresholds = {}, className = '', coverage = false, swapFunctionSkillVisuals = false }) {
+export function AssessmentAnalyticsGraphGrid({ tagAnalytics, bloomThresholds = {}, className = '', coverage = false, showCategoryCoverage = false, swapFunctionSkillVisuals = false }) {
   return (
     <div className={`aoa-graph-grid ${swapFunctionSkillVisuals ? 'has-swapped-category-charts' : ''} ${className}`.trim()}>
-      {!coverage && <article className="aoa-panel is-mastery"><PanelHeading icon={Award} title="Progress Based Mastery" subtitle="Question distribution by mastery category" /><MasteryGaugeGraph items={tagAnalytics.questionCategory} /></article>}
+      {(!coverage || showCategoryCoverage) && <article className="aoa-panel is-mastery"><PanelHeading icon={Award} title="Question category coverage" subtitle="Question distribution by mastery category" /><MasteryGaugeGraph items={tagAnalytics.questionCategory} /></article>}
       <article className="aoa-panel is-bloom"><PanelHeading icon={GraduationCap} title={coverage ? "Cognitive levels - Bloom's taxonomy" : "Cognitive Levels - Bloom's Taxonomy"} subtitle="Coverage across Bloom's cognitive levels" /><RadarGraph items={tagAnalytics.cognitiveLevel} thresholds={bloomThresholds} coverage={coverage} /></article>
       <article className="aoa-panel is-thinking"><PanelHeading icon={TrendingUp} title={coverage ? 'Thinking level' : 'Thinking Level'} subtitle="Higher and lower order thinking balance" /><ThinkingGaugeGraph items={tagAnalytics.thinkingLevel} coverage={coverage} /></article>
       {swapFunctionSkillVisuals ? <>
@@ -371,7 +372,7 @@ export function AssessmentAnalyticsGraphGrid({ tagAnalytics, bloomThresholds = {
 export default function AssessmentOverallAnalyticsDashboard({
   assessmentName, academicYear, examMode, examType, examCategory, theme, onToggleTheme, onExit,
   onBack, onDownload, rows, overallPercentage, attainmentThreshold, bloomThresholds,
-  tagAnalytics, attainmentTabs, attainmentTab, onAttainmentTabChange, attainmentRows, questions, onOpenStudent,
+  tagAnalytics, attainmentTabs, attainmentTab, onAttainmentTabChange, attainmentRows, questions, questionSections, onOpenStudent,
 }) {
   const storageKey = `${ANALYTICS_FILTER_STORAGE_KEY}:${assessmentName}`
   const initialFilters = useMemo(() => {
@@ -417,7 +418,7 @@ export default function AssessmentOverallAnalyticsDashboard({
   }, [isSearchOpen])
 
   const selectStudent = (row) => {
-    setSearch(`${row.name} · ${row.id}`)
+    setSearch(String(row.id || row.name || ''))
     setIsSearchOpen(false)
     onOpenStudent?.(row)
   }
@@ -501,31 +502,51 @@ export default function AssessmentOverallAnalyticsDashboard({
                 </div>
               ) : null}
             </div>
-            <button type="button" className="aoa-download" onClick={onDownload}><Download size={16} />Download report</button>
+            <ReportDownloadMenu className="aoa-download" onDownload={onDownload} />
           </div>
 
           <div className="aoa-metrics">
             <MetricCard icon={Users} label="Total students" value={formatCount(rows.length)} helper={`${formatCount(present)} present / ${formatCount(absent.length)} absent`} tone="indigo" />
             <MetricCard icon={ClipboardCheck} label="Evaluated" value={formatCount(completed.length)} helper={`${completionRate}% complete`} tone="green" />
             <MetricCard icon={AlertTriangle} label="Pending" value={formatCount(pending.length)} helper="Awaiting evaluation" tone="amber" />
-            <MetricCard icon={TrendingUp} label="Average score" value={`${formatCount(overallPercentage)}%`} helper={`${formatCount(achieved)} achieved target`} tone="violet" />
+            <MetricCard icon={TrendingUp} label="Average score" value={completed.length ? `${formatCount(overallPercentage)}%` : 'Pending'} helper={completed.length ? `${formatCount(achieved)} achieved target` : 'Awaiting evaluation'} tone="violet" />
           </div>
         </section>
 
         <section className="aoa-learning-studio" aria-label="Learning dimension graphs">
           <section className="aoa-panel aoa-attainment-panel">
-            <PanelHeading icon={Target} title="Attainment explorer" subtitle={`Target threshold ${attainmentThreshold}%`} action={<div className="aoa-tabs" role="tablist">{attainmentTabs.map((tab) => <button type="button" role="tab" key={tab.key} className={attainmentTab === tab.key ? 'is-active' : ''} onClick={() => onAttainmentTabChange(tab.key)}>{tab.label}</button>)}</div>} />
-            <div key={attainmentTab} className="aoa-attainment-list" tabIndex={0} role="region" aria-label="Attainment results">{attainmentRows.length ? attainmentRows.map((row) => { const percentage = row.maxMarks ? Math.round((row.averageMarks / row.maxMarks) * 100) : 0; const attained = percentage >= attainmentThreshold; return <article key={`${attainmentTab}-${row.name}`} className={attained ? 'is-attained' : 'is-not-attained'}><span><strong title={row.name}>{row.name}</strong><small>Level {row.level}</small></span><div><i><b style={{ width: `${clamp(percentage)}%` }} /></i><em>{percentage}%</em></div><b>{attained ? 'Attained' : 'Not Attained'}</b></article> }) : <div className="aoa-empty-inline">No attainment data available.</div>}</div>
+            <PanelHeading icon={Target} title="Attainment explorer" subtitle={`Target threshold ${attainmentThreshold}%`} action={<div className="aoa-tabs" role="tablist" aria-label="Attainment grouping">{attainmentTabs.map((tab) => <button type="button" role="tab" id={`aoa-tab-${tab.key}`} aria-selected={attainmentTab === tab.key} aria-controls="aoa-attainment-results" tabIndex={attainmentTab === tab.key ? 0 : -1} onKeyDown={(event) => {
+              const current = attainmentTabs.findIndex(item => item.key === tab.key)
+              const next = event.key === 'Home' ? 0 : event.key === 'End' ? attainmentTabs.length - 1 : event.key === 'ArrowRight' ? (current + 1) % attainmentTabs.length : event.key === 'ArrowLeft' ? (current - 1 + attainmentTabs.length) % attainmentTabs.length : null
+              if (next === null) return
+              event.preventDefault()
+              onAttainmentTabChange(attainmentTabs[next].key)
+              document.getElementById(`aoa-tab-${attainmentTabs[next].key}`)?.focus()
+            }} key={tab.key} className={attainmentTab === tab.key ? 'is-active' : ''} onClick={() => onAttainmentTabChange(tab.key)}>{tab.label}</button>)}</div>} />
+            <div key={attainmentTab} id="aoa-attainment-results" className="aoa-attainment-list" tabIndex={0} role="tabpanel" aria-labelledby={`aoa-tab-${attainmentTab}`}>
+              {attainmentRows.length ? attainmentRows.map(row => {
+                const percentage = row.percentage
+                const pending = percentage == null
+                const attained = !pending && percentage >= attainmentThreshold
+                return <article key={`${attainmentTab}-${row.name}`} className={pending ? 'is-pending' : attained ? 'is-attained' : 'is-not-attained'}>
+                  <span><strong title={row.name}>{row.name}</strong><small>{pending ? 'Awaiting evaluation' : row.level == null ? 'Level not configured' : `Level ${row.level}`} ? {row.evaluatedCount} evaluated</small></span>
+                  <div><i><b style={{ width: `${pending ? 0 : clamp(percentage)}%` }} /></i><em>{pending ? 'Pending' : `${percentage}%`}</em></div>
+                  <b>{pending ? 'Pending' : attained ? 'Attained' : 'Not attained'}</b>
+                </article>
+              }) : <div className="aoa-empty-inline">No attainment data available.</div>}
+            </div>
           </section>
           <AssessmentAnalyticsGraphGrid tagAnalytics={tagAnalytics} bloomThresholds={bloomThresholds} swapFunctionSkillVisuals />
         </section>
 
         <section className="aoa-panel aoa-question-panel">
           <PanelHeading icon={FileQuestion} title="Question-level analysis" subtitle="Class Average and Level of Attainment for every question" action={<span className="aoa-insight-badge">{filteredQuestions.length} questions</span>} />
-          <div className="aoa-question-table-wrap">
+          <AssessmentQuestionSections sections={questionSections}>
+            {(sectionQuestions) => <div className="aoa-question-table-wrap">
             <table className="aoa-question-table">
               <thead><tr><th>#</th><th>Question and competency</th><th>Type</th><th>Thinking</th><th>Max marks</th><th>Class Avg</th><th>LoA</th><th>Attainment</th></tr></thead>
-              <tbody>{filteredQuestions.length ? filteredQuestions.map((question, index) => {
+              <tbody>{sectionQuestions.length ? sectionQuestions.map((question, index) => {
+                const pending = !question.evaluatedCount
                 const attained = question.classAveragePercentage >= attainmentThreshold
                 return <tr key={question.id || `${question.title}-${index}`}>
                   <td className="aoa-question-order">{String(index + 1).padStart(2, '0')}</td>
@@ -533,13 +554,14 @@ export default function AssessmentOverallAnalyticsDashboard({
                   <td><span className="aoa-question-badge">{question.typeLabel}</span></td>
                   <td><span className={`aoa-question-badge ${String(question.thinking).toLowerCase().includes('hot') ? 'is-hot' : 'is-lot'}`}>{question.thinking || '-'}</span></td>
                   <td className="aoa-question-max"><strong>{question.marks}</strong><small>marks</small></td>
-                  <td className="aoa-question-stat"><strong>{Number(question.classAverageMarks || 0).toFixed(1)} / {question.marks}</strong><small>{question.classAveragePercentage}% class average</small></td>
-                  <td className="aoa-question-stat"><strong>{question.loaCount} / {question.evaluatedCount}</strong><small>{question.loaPercentage}% attained</small></td>
-                  <td><span className={`aoa-status ${attained ? 'is-complete' : 'is-low'}`}>{attained ? 'Attained' : 'Not attained'}</span></td>
+                  <td className="aoa-question-stat"><strong>{pending ? 'Pending' : `${Number(question.classAverageMarks || 0).toFixed(1)} / ${question.marks}`}</strong><small>{pending ? 'Awaiting evaluation' : `${question.classAveragePercentage}% class average`}</small></td>
+                  <td className="aoa-question-stat"><strong>{pending ? 'Pending' : `${question.loaCount} / ${question.evaluatedCount}`}</strong><small>{pending ? 'Awaiting evaluation' : `${question.loaPercentage}% attained`}</small></td>
+                  <td><span className={`aoa-status ${pending ? '' : attained ? 'is-complete' : 'is-low'}`}>{pending ? 'Pending' : attained ? 'Attained' : 'Not attained'}</span></td>
                 </tr>
               }) : <tr><td colSpan="8"><div className="aoa-empty-inline">No questions match the selected type.</div></td></tr>}</tbody>
             </table>
-          </div>
+          </div>}
+          </AssessmentQuestionSections>
         </section>
       </main>
     </section>

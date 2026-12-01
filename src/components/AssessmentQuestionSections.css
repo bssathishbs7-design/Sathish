@@ -1,0 +1,24 @@
+.assessment-question-sections { display: grid; gap: var(--s-2); padding: var(--s-2) var(--s-3) var(--s-3); }
+.assessment-question-section { min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-card); }
+.assessment-question-section h3 { margin: 0; }
+.assessment-question-section h3 > button { display: grid; grid-template-columns: minmax(0,1fr) 120px 96px 132px var(--s-5); align-items: center; gap: var(--s-3); width: 100%; min-height: 0; margin: 0; padding: var(--s-2) var(--s-3); border: 0; border-radius: 0; box-shadow: none; background: var(--surface-card); color: var(--text-body); text-align: left; font: inherit; cursor: pointer; }
+.assessment-question-section h3 > button:hover { background: var(--surface-mist); }
+.assessment-question-section h3 > button:active { transform: translateY(1px); }
+.assessment-question-section h3 > button:focus-visible { outline: 2px solid var(--forest); outline-offset: -2px; box-shadow: inset 0 0 0 5px var(--focus-ring); }
+.assessment-question-section :is(.aqs-title,.aqs-metric) { display: grid; gap: 0; min-width: 0; line-height: 1.5; }
+.assessment-question-section strong { color: var(--text-strong); font-size: 13px; font-weight: 600; }
+.assessment-question-section .aqs-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.assessment-question-section small { color: var(--text-muted); font-size: var(--fs-micro, 11px); font-weight: 400; }
+.assessment-question-section .aqs-metric { padding-left: var(--s-3); border-left: 1px solid var(--border); }
+.assessment-question-section .aqs-metric strong { font-family: var(--f-code); font-variant-numeric: tabular-nums; }
+.assessment-question-section h3 > button > svg { justify-self: end; color: var(--text-muted); }
+.assessment-question-section .is-open { transform: rotate(180deg); }
+.assessment-question-section .aoa-question-table-wrap { max-height: none; border-top: 1px solid var(--border); }
+@media(max-width:767px) {
+  .assessment-question-section h3 > button { grid-template-columns: repeat(3,minmax(0,1fr)); gap: var(--s-2); }
+  .assessment-question-section .aqs-title { grid-column: 1 / -1; padding-right: var(--s-6); }
+  .assessment-question-section h3 > button > svg { grid-column: 3; grid-row: 1; }
+  .assessment-question-section .aqs-metric { grid-row: 2; padding-left: var(--s-2); }
+  .assessment-question-section .aqs-title + .aqs-metric { padding-left: 0; border-left: 0; }
+}
+@media(prefers-reduced-motion:reduce) { .assessment-question-section h3 > button:active { transform: none; } }

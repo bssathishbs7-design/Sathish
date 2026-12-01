@@ -1,3 +1,8 @@
+import ReportDownloadMenu from '../components/ReportDownloadMenu'
+import { studentQuestionStatus } from '../services/studentResultReport'
+import { answerHtml } from '../services/richAnswers'
+import { evaluationLocked, validateEvaluationThresholds, saveEvaluationTransaction } from '../services/evaluationSafeguards'
+import { getSectionScoreSummary, getEvaluatedScores, getAnalyticsLevel } from '../services/assessmentSectionAnalytics'
 import { isDescriptiveQuestionType, getQuestionMarksTotal, getDescriptiveSectionMarks, getDescriptiveScoringItems, getQuestionKey } from '../services/assessmentScoringItems'
 import { liveEvaluationProgress } from '../services/liveEvaluationProgress'
 import { getPublishedAssessmentScheduleStatus, hasSubmittedResponses } from '../services/assessmentTrackerLifecycle'
@@ -12,7 +17,7 @@ import SaveChangesDialog from '../components/SaveChangesDialog'
 import EvaluationActionBar from '../components/EvaluationActionBar'
 import EvaluationRowActions from '../components/EvaluationRowActions'
 import EvaluationStatus from '../components/EvaluationStatus'
-import { normalizeEvaluationAttendance } from '../services/evaluationAttendance'
+import { normalizeEvaluationAttendance, resolveEvaluationAttendance } from '../services/evaluationAttendance'
 import { nextPendingEvaluationStudent } from '../services/evaluationNavigation'
 import { hasAnswerContent } from '../services/richAnswers'
 import EvaluationSummary from '../components/EvaluationSummary'
@@ -232,10 +237,6 @@ const readStorageObject = (key) => {
   } catch {
     return {}
   }
-}
-
-const writeStorageObject = (key, value) => {
-  window.localStorage.setItem(key, JSON.stringify(value))
 }
 
 const getAssessmentYear = (assessment) => assessment?.academicYear
@@ -772,7 +773,6 @@ const readEvaluationStudents = (assessment, studentSessions = {}, submissionStat
 
   const assessmentId = getAssessmentControlId(assessment)
   const baseStudents = attachedStudents || []
-  const hasAttachedStudents = Boolean(attachedStudents)
   const isOffline = isOfflineAssessment(assessment)
 
   return baseStudents.map((student, index) => {
@@ -787,9 +787,13 @@ const readEvaluationStudents = (assessment, studentSessions = {}, submissionStat
     return {
       id,
       name: student.name || student.studentName || `Student ${index + 1}`,
-      attendance: isOffline
-        ? (savedAttendance || (hasAttachedStudents ? attachedAttendance : '') || 'P')
-        : (attachedAttendance === 'A' ? 'A' : isPresent || (hasAttachedStudents && attachedAttendance === 'P') ? 'P' : getPublishedAssessmentScheduleStatus(assessment)?.type === 'live' ? '-' : 'A'),
+      attendance: resolveEvaluationAttendance({
+        offline: isOffline,
+        manual: savedAttendance,
+        attached: attachedAttendance,
+        present: Boolean(isPresent),
+        live: getPublishedAssessmentScheduleStatus(assessment)?.type === 'live',
+      }),
       sessionStarted: hasValidDateValue(session?.loginTime),
       evaluationStatus: student.evaluationStatus || student.status || '',
       mockEvaluationState: student.mockEvaluationState || {},
@@ -806,7 +810,8 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
   const isMyAssessmentStudentResult = isStudentResultView && studentResultSource === 'my-assessment'
   const [assessment, setAssessment] = useState(() => readSelectedAssessment())
   const isResultReviewPending = assessment.resultApproval?.status === 'Pending Approval'
-  const isReadOnlyQuestionView = isStudentResultView || isOverallAnalyticsView || isResultReviewPending
+  const isEvaluationLocked = evaluationLocked(assessment)
+  const isReadOnlyQuestionView = isStudentResultView || isOverallAnalyticsView || isEvaluationLocked
   const [selectedStudent, setSelectedStudent] = useState(() => readSelectedStudent())
   const [studentSessions, setStudentSessions] = useState(() => readStorageObject(STUDENT_EXAM_SESSION_KEY))
   const [submissionStatuses, setSubmissionStatuses] = useState(() => readStorageObject(STUDENT_EXAM_SUBMISSION_STATUS_KEY))
@@ -837,6 +842,10 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
   const [confirmAction, setConfirmAction] = useState(null)
   const [isThresholdConfirmOpen, setIsThresholdConfirmOpen] = useState(false)
   const [isThresholdConfigOpen, setIsThresholdConfigOpen] = useState(false)
+  const [thresholdError, setThresholdError] = useState('')
+  const thresholdReturnFocus = useRef(null)
+  const [evaluationDownloading, setEvaluationDownloading] = useState(false)
+  const [studentResultDownloading, setStudentResultDownloading] = useState(false)
   const [isDirectPublishConfirmOpen, setIsDirectPublishConfirmOpen] = useState(false)
   const [resultApprovalOpen, setResultApprovalOpen] = useState(false)
   const [resultSaveError, setResultSaveError] = useState('')
@@ -846,6 +855,30 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
   const [thresholdConfig, setThresholdConfig] = useState(() => buildAssessmentThresholdConfig(readSelectedAssessment()))
   const [thresholdDraft, setThresholdDraft] = useState(() => buildAssessmentThresholdConfig(readSelectedAssessment()))
   const [thinkingThresholdTab, setThinkingThresholdTab] = useState('hotLot')
+  useEffect(() => {
+    if (!isThresholdConfigOpen && !isThresholdConfirmOpen) return undefined
+    const previous = document.activeElement
+    const selector = isThresholdConfigOpen ? '.assessment-threshold-config-overlay' : '.assessment-threshold-confirm-overlay'
+    const dialog = document.querySelector(selector) || document.querySelector('[aria-labelledby="threshold-config-confirm-title"]')
+    if (!dialog) return undefined
+    const focusable = () => Array.from(dialog.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex="0"]')).filter(element => element.getClientRects().length)
+    focusable()[0]?.focus()
+    const keydown = event => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setIsThresholdConfigOpen(false)
+        setIsThresholdConfirmOpen(false)
+      }
+      if (event.key === 'Tab') {
+        const items = focusable()
+        const first = items[0], last = items.at(-1)
+        if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) { event.preventDefault(); last?.focus() }
+        else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) { event.preventDefault(); first?.focus() }
+      }
+    }
+    document.addEventListener('keydown', keydown)
+    return () => { document.removeEventListener('keydown', keydown); const target = thresholdReturnFocus.current?.isConnected ? thresholdReturnFocus.current : previous; if (target?.isConnected) target.focus() }
+  }, [isThresholdConfigOpen, isThresholdConfirmOpen])
   const [questionEvaluationState, setQuestionEvaluationState] = useState(() => (
     Object.keys(readStorageObject(getStudentQuestionEvaluationStorageKey(readSelectedAssessment(), readSelectedStudent()))).length
       ? readStorageObject(getStudentQuestionEvaluationStorageKey(readSelectedAssessment(), readSelectedStudent()))
@@ -1157,52 +1190,52 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
     }
   }
 
-  const downloadEvaluationExcel = () => {
-    const headers = [
-      'Student ID',
-      'Attendance',
-      'Student Name',
-      'Evaluation Status',
-      'MCQ',
-      'Descriptive',
-      'Attempted Questions',
-      'Max Mark',
-      'Obtained Marks',
-      'Percentage',
-      'Threshold',
-    ]
-    const escapeCell = (value) => `"${String(value ?? '-').replace(/"/g, '""')}"`
-    const rows = sortedRows.map((row) => [
-      row.id,
-      row.attendance,
-      row.name,
-      row.evalStatus,
-      row.mcq,
-      row.descriptive,
-      row.attemptedQuestions,
-      row.maxMark,
-      row.obtainedMarks,
-      row.percentage,
-      row.resultOutcome?.resultLabel || '-',
-    ])
-    const csvContent = [headers, ...rows].map((row) => row.map(escapeCell).join(',')).join('\n')
-    const blob = new Blob([`\uFEFF${csvContent}`], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    const assessmentName = String(assessment?.name || assessment?.title || 'assessment-evaluation')
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '') || 'assessment-evaluation'
-    link.href = url
-    link.download = `${assessmentName}-evaluation.csv`
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(url)
+  const downloadEvaluationExcel = async (format = 'excel') => {
+    if (evaluationDownloading) return
+    setEvaluationDownloading(true)
+    try {
+      const { downloadAnalyticsWorkbook } = await import('../services/assessmentAnalyticsWorkbook')
+      const headers = ['Student ID', 'Attendance', 'Student name', 'Evaluation status', 'MCQ marks', 'Descriptive marks', 'Attempted items (including subquestions)', 'Max marks', 'Obtained marks', 'Percentage', 'Threshold']
+      const report = [['Assessment', assessmentName], headers, ...normalizedRows.map(row => [row.id, row.attendance, row.name, row.evalStatus, row.mcq, row.descriptive, row.attemptedQuestions, Number(row.maxMark), row.obtainedMarks, row.percentage, row.resultOutcome?.resultLabel || '-'])]
+      if (format === 'pdf') {
+        const { downloadAssessmentReportPdf } = await import('../services/assessmentReportPdf')
+        await downloadAssessmentReportPdf(report, assessmentName, ['Evaluation'], 'evaluation')
+        return
+      }
+      await downloadAnalyticsWorkbook(report, assessmentName, {
+        names: ['Evaluation'], widths: [[20, 14, 30, 25, 16, 20, 28, 16, 18, 16, 20]], suffix: 'evaluation',
+        note: 'Full assessment roster, regardless of screen filters. Attempted items include separately scored subquestions.',
+      })
+    } catch {
+      onAlert?.({ tone: 'warning', message: 'The evaluation workbook could not be downloaded. Please retry.' })
+    } finally { setEvaluationDownloading(false) }
+  }
+
+  const canEditEvaluation = () => {
+    try {
+      const records = JSON.parse(window.localStorage.getItem(ASSESSMENT_PUBLISHED_STORAGE_KEY) || '[]')
+      const latest = records.find(row => getAssessmentControlId(row) === getAssessmentControlId(assessment))
+      if (isEvaluationLocked || evaluationLocked(latest)) {
+        onAlert?.({ tone: 'warning', message: 'Results are awaiting approval or already published. Evaluation is read-only.' })
+        return false
+      }
+      return true
+    } catch {
+      onAlert?.({ tone: 'warning', message: 'Saved assessment data could not be checked. Reload before editing.' })
+      return false
+    }
+  }
+  const saveEvaluationChange = (writes) => {
+    try { saveEvaluationTransaction(writes); return true } catch {
+      onAlert?.({ tone: 'warning', message: 'Changes could not be saved. Your previous data is unchanged. Please retry.' })
+      return false
+    }
   }
 
   const openThresholdConfirm = () => {
+    if (!canEditEvaluation()) return
+    setThresholdError('')
+    thresholdReturnFocus.current = document.querySelector('.assessment-evaluation-threshold-btn')
     setIsThresholdConfirmOpen(true)
   }
 
@@ -1213,6 +1246,7 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
   }
 
   const confirmThresholdConfigurationEdit = () => {
+    if (!canEditEvaluation()) return
     setThresholdDraft(thresholdConfig)
     setThinkingThresholdTab('hotLot')
     setIsThresholdConfirmOpen(false)
@@ -1278,30 +1312,35 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
   }
 
   const updateThresholdConfiguration = () => {
+    if (!canEditEvaluation()) return
+    const error = validateEvaluationThresholds(thresholdDraft)
+    setThresholdError(error)
+    if (error) return
     const nextConfig = buildAssessmentThresholdConfig(mergeAssessmentThresholdConfig(assessment, thresholdDraft))
     const nextAssessment = mergeAssessmentThresholdConfig(assessment, nextConfig)
+    try {
+      const published = JSON.parse(window.localStorage.getItem(ASSESSMENT_PUBLISHED_STORAGE_KEY) || '[]')
+      if (!Array.isArray(published)) throw new Error('Invalid assessment data')
+      const nextPublished = published.map(item => getAssessmentControlId(item) === getAssessmentControlId(assessment) ? mergeAssessmentThresholdConfig(item, nextConfig) : item)
+      saveEvaluationTransaction([
+        { storage: window.localStorage, key: ASSESSMENT_PUBLISHED_STORAGE_KEY, value: nextPublished },
+        { storage: window.sessionStorage, key: ASSESSMENT_EVALUATION_SELECTED_KEY, value: nextAssessment },
+      ])
+    } catch {
+      setThresholdError('Thresholds could not be saved. Your previous settings are unchanged. Please retry.')
+      return
+    }
+    setAssessment(nextAssessment)
     setThresholdConfig(nextConfig)
     setThresholdDraft(nextConfig)
-    window.sessionStorage.setItem(ASSESSMENT_EVALUATION_SELECTED_KEY, JSON.stringify(nextAssessment))
-
-    try {
-      const publishedAssessments = JSON.parse(window.localStorage.getItem(ASSESSMENT_PUBLISHED_STORAGE_KEY) || '[]')
-      if (Array.isArray(publishedAssessments)) {
-        const nextPublished = publishedAssessments.map((item) => (item.id === assessment?.id ? mergeAssessmentThresholdConfig(item, nextConfig) : item))
-        window.localStorage.setItem(ASSESSMENT_PUBLISHED_STORAGE_KEY, JSON.stringify(nextPublished))
-        appendAssessmentHistory(assessment, { action: 'Threshold configuration updated', timestamp: new Date().toISOString() })
-        window.dispatchEvent(new CustomEvent(ASSESSMENT_PUBLISHED_CHANGED_EVENT))
-      }
-    } catch {
-      // Session storage still keeps this page updated if published storage is unavailable.
-    }
-
+    appendAssessmentHistory(assessment, { action: 'Threshold configuration updated', timestamp: new Date().toISOString() })
+    window.dispatchEvent(new CustomEvent(ASSESSMENT_PUBLISHED_CHANGED_EVENT))
     setIsThresholdConfigOpen(false)
     onAlert?.({ tone: 'success', message: 'Threshold configuration updated successfully.' })
   }
 
   const openEvaluationActionConfirm = (type, row) => {
-    if (row.isAbsent) return
+    if (row.isAbsent || !canEditEvaluation()) return
     setConfirmAction({ type, row })
   }
 
@@ -1389,11 +1428,50 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
     openStudentResult(matchedStudent)
   }
 
-  const downloadStudentResultPdf = () => {
-    window.print()
+  const downloadStudentResultPdf = async () => {
+    if (!resultStudent || studentResultDownloading) return
+    setStudentResultDownloading(true)
+    try {
+      const attempt = readStoredAttempt(assessment, resultStudent)
+      const responses = normalizeDescriptiveResponses(descriptiveQuestions, attempt.descriptiveAnswers)
+      const questions = previewSectionGroups.flatMap(section => section.questions.map((question, index) => {
+        const meta = getStudentQuestionResultMeta(question, index)
+        const details = []
+        if (isDescriptiveQuestionType(question.type)) {
+          const parts = descriptiveResponseItems(question, descriptiveQuestions.indexOf(question))
+          parts.forEach((part, partIndex) => {
+            if (parts.length > 1) {
+              details.push([`Part ${partIndex + 1}`, getQuestionText(part.item)])
+              const scoringItem = getDescriptiveScoringItems(question, descriptiveQuestions.indexOf(question), descriptiveInputEnabled(assessment))[partIndex]
+              const result = activeQuestionEvaluationState[scoringItem?.key]
+              details.push(['Part marks', `${parseMarksValue(result?.marks)} / ${parseMarksValue(scoringItem?.maxMarks)}`])
+              details.push(['Part status', studentQuestionStatus([result], parseMarksValue(result?.marks), parseMarksValue(scoringItem?.maxMarks))])
+            }
+            const submitted = attempt.isDescriptiveSubmitted || attempt.isAssessmentSubmitted
+            details.push(['Student answer', isOffline || !descriptiveInputEnabled(assessment) ? 'Answer recorded outside the online answer form.' : submitted ? stripHtml(answerHtml(responses[part.key])) || 'No answer submitted.' : 'Response not submitted.'])
+            details.push(['Answer key', getAnswerKeyText(part.item) || 'No answer key provided.'])
+          })
+        } else {
+          const options = getQuestionOptions(question)
+          options.forEach((option, optionIndex) => details.push([`Option ${String.fromCharCode(65 + optionIndex)}`, getOptionText(option, '')]))
+          const selected = submittedOption(attempt, getOnlineMcqQuestionKey(question, mcqQuestions.indexOf(question)), options.length)
+          details.push(['Student answer', Number.isInteger(selected) ? `${String.fromCharCode(65 + selected)} - ${getOptionText(options[selected], '')}` : isOffline ? 'Answer recorded offline.' : 'No answer submitted.'])
+          details.push(['Answer key', getCorrectOptionAnswerText(question)])
+        }
+        return { section: section.title, title: getQuestionText(question), marks: meta.obtainedMarks, maximum: meta.maxMarks, status: meta.status,
+          threshold: meta.thresholdAchieved ? 'Threshold met' : 'Below threshold', details }
+      }))
+      const { downloadStudentResultReport } = await import('../services/studentResultReport')
+      await downloadStudentResultReport({ assessmentName, studentName: resultStudent.name, studentId: resultStudent.id,
+        score: studentScoringSummary.obtainedMarks, maximum: studentScoringSummary.maxMarks, percentage: studentPercentage,
+        outcome: studentResultOutcome?.resultLabel || 'Pending', questions,
+        coverage: Object.entries(studentResultTagAnalytics).flatMap(([category, tags]) => tags.map(tag => [category, tag.label, tag.value])) })
+    } catch { onAlert?.({ tone: 'warning', message: 'The result PDF could not be downloaded. Please retry.' }) }
+    finally { setStudentResultDownloading(false) }
   }
 
   const markSelectedStudentEvaluated = () => {
+    if (!canEditEvaluation()) return
     if (!selectedStudent) return
     if (!canMarkSelectedStudentEvaluated) {
       onAlert?.({
@@ -1419,11 +1497,13 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
         updatedAt: new Date().toISOString(),
       },
     }
-    writeStorageObject(getStudentEvaluationStatusStorageKey(assessment), nextStatuses)
+    if (!saveEvaluationChange([
+      { storage: window.localStorage, key: getStudentEvaluationStatusStorageKey(assessment), value: nextStatuses },
+      { storage: window.sessionStorage, key: ASSESSMENT_EVALUATION_STUDENT_KEY, value: { ...selectedStudent, evaluationStatus: 'Completed' } },
+    ])) return
     setStudentEvaluationStatuses(nextStatuses)
 
     const nextStudent = { ...selectedStudent, evaluationStatus: 'Completed' }
-    window.sessionStorage.setItem(ASSESSMENT_EVALUATION_STUDENT_KEY, JSON.stringify(nextStudent))
     setSelectedStudent(nextStudent)
     onAlert?.({
       tone: 'success',
@@ -1480,22 +1560,22 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
   }
 
   const exitToEvaluationTab = () => {
+    if (isStudentResultView) { backToStudentList(); return }
     window.localStorage.setItem(ASSESSMENT_CREATE_INITIAL_TAB_KEY, assessment?.returnTab === 'results' || assessment?.resultEditMode ? 'results' : 'evaluation')
     onNavigate?.(APP_PAGES.ASSESSMENT_CREATE)
   }
 
   const updateManualAttendance = (studentId, attendance) => {
-    if (isResultReviewPending) return
-    setManualAttendance((current) => {
-      const nextAttendance = { ...current, [studentId]: attendance }
-      writeStorageObject(getManualAttendanceStorageKey(assessment), nextAttendance)
-      return nextAttendance
-    })
+    if (!canEditEvaluation()) return
+    if (normalizedRows.find(row => row.id === studentId)?.evalStatus === 'Completed') return
+    const nextAttendance = { ...manualAttendance, [studentId]: attendance }
+    if (saveEvaluationChange([{ storage: window.localStorage, key: getManualAttendanceStorageKey(assessment), value: nextAttendance }])) setManualAttendance(nextAttendance)
   }
 
+  const currentStudentRow = normalizedRows.find((row) => row.id === selectedStudent?.id)
   const resultStudent = isStudentResultView
-    ? (selectedStudent || normalizedRows.find((row) => !row.isAbsent && row.evalStatus === 'Completed') || null)
-    : selectedStudent
+    ? (currentStudentRow || selectedStudent || normalizedRows.find((row) => !row.isAbsent && row.evalStatus === 'Completed') || null)
+    : (currentStudentRow || selectedStudent)
   const activeQuestionEvaluationState = resultStudent && selectedStudent?.id !== resultStudent.id
     ? (() => {
         const storedQuestionState = readStorageObject(getStudentQuestionEvaluationStorageKey(assessment, resultStudent))
@@ -1519,19 +1599,16 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
     : null
 
   const saveQuestionEvaluationState = (updater) => {
-    if (!selectedStudent || isResultReviewPending) return
-    const historyEventId = crypto.randomUUID()
-    setQuestionEvaluationState((current) => {
-      const nextState = typeof updater === 'function' ? updater(current) : updater
-      writeStorageObject(getStudentQuestionEvaluationStorageKey(assessment, selectedStudent), nextState)
-      if (JSON.stringify(current) !== JSON.stringify(nextState)) {
-        const changes = Object.keys({ ...current, ...nextState }).filter(key => JSON.stringify(current[key]) !== JSON.stringify(nextState[key]))
-        const reset = changes.some(key => nextState[key]?.retainedEvaluation)
-        const retained = changes.some(key => current[key]?.retainedEvaluation && nextState[key]?.autoEvaluated)
-        appendAssessmentHistory(assessment, { id: historyEventId, action: reset ? 'Evaluation reset' : retained ? 'Evaluation retained' : 'Evaluation updated', notes: `${selectedStudent.name} (${selectedStudent.id}). ${changes.map(key => `${key}: ${current[key]?.marks ?? '-'} to ${nextState[key]?.marks === '' ? 'pending' : nextState[key]?.marks ?? '-'}`).join('; ')}` })
-      }
-      return nextState
-    })
+    if (!selectedStudent || !canEditEvaluation()) return
+    const current = questionEvaluationState
+    const nextState = typeof updater === 'function' ? updater(current) : updater
+    if (JSON.stringify(current) === JSON.stringify(nextState)) return
+    if (!saveEvaluationChange([{ storage: window.localStorage, key: getStudentQuestionEvaluationStorageKey(assessment, selectedStudent), value: nextState }])) return
+    setQuestionEvaluationState(nextState)
+    const changes = Object.keys({ ...current, ...nextState }).filter(key => JSON.stringify(current[key]) !== JSON.stringify(nextState[key]))
+    const reset = changes.some(key => nextState[key]?.retainedEvaluation)
+    const retained = changes.some(key => current[key]?.retainedEvaluation && nextState[key]?.autoEvaluated)
+    appendAssessmentHistory(assessment, { id: crypto.randomUUID(), action: reset ? 'Evaluation reset' : retained ? 'Evaluation retained' : 'Evaluation updated', notes: `${selectedStudent.name} (${selectedStudent.id}). ${changes.map(key => `${key}: ${current[key]?.marks ?? '-'} to ${nextState[key]?.marks === '' ? 'pending' : nextState[key]?.marks ?? '-'}`).join('; ')}` })
   }
 
   const setQuestionResult = (questionKey, result) => {
@@ -2037,21 +2114,19 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
   }
 
   const getStudentQuestionResultMeta = (question, index) => {
-    const isDescriptive = isDescriptiveQuestionType(question?.type)
-    const questionKey = getQuestionKey(question, `${isDescriptive ? 'descriptive' : 'mcq'}-${index + 1}`)
-    const maxMarks = getQuestionMarksTotal(question) || (isDescriptive ? parseMarksValue(question?.marks) : 1)
-    const meta = isDescriptive
-      ? getDescriptiveResultMeta(question, questionKey, maxMarks)
-      : getMcqResultMeta(question, questionKey, index, maxMarks)
-
-    if (isDescriptive && descriptiveInputEnabled(assessment)) {
-      const parts = descriptiveResponseItems(question, descriptiveQuestions.indexOf(question))
-      meta.obtainedMarks = parts.reduce((total, part) => total + parseMarksValue(activeQuestionEvaluationState[part.key]?.marks), 0)
-      meta.thresholdAchieved = maxMarks > 0 && meta.obtainedMarks >= maxMarks * getQuestionThresholdPercent(question) / 100
-      meta.isCorrect = meta.thresholdAchieved
-    }
-
-    return { questionKey, maxMarks, ...meta }
+    const descriptive = isDescriptiveQuestionType(question?.type)
+    const items = descriptive ? getDescriptiveScoringItems(question, descriptiveQuestions.indexOf(question), descriptiveInputEnabled(assessment))
+      : [mcqScoringItems[mcqQuestions.indexOf(question)]]
+    const units = items.filter(Boolean)
+    const results = units.map(item => activeQuestionEvaluationState[item.key])
+    const maxMarks = units.reduce((sum, item) => sum + parseMarksValue(item.maxMarks), 0)
+    const obtainedMarks = units.reduce((sum, item) => {
+      const result = activeQuestionEvaluationState[item.key]
+      return sum + (result && !result.error && ['correct', 'wrong', 'evaluated'].includes(result.status) ? Math.max(0, Math.min(parseMarksValue(item.maxMarks), parseMarksValue(result.marks))) : 0)
+    }, 0)
+    const status = studentQuestionStatus(results, obtainedMarks, maxMarks)
+    return { questionKey: getQuestionKey(question, `result-${index}`), maxMarks, obtainedMarks, status,
+      isCorrect: status === 'Correct', thresholdAchieved: status !== 'Pending' && maxMarks > 0 && obtainedMarks >= maxMarks * getQuestionThresholdPercent(question) / 100 }
   }
 
   const studentResultTagAnalytics = resultTagAnalytics
@@ -2474,9 +2549,9 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
       tone: 'marks',
     },
     {
-      label: 'Questions',
+      label: 'Scored items',
       value: `${formatTwoDigit(studentScoringSummary.attempted)} / ${formatTwoDigit(studentScoringSummary.total)}`,
-      helper: 'Questions attempted',
+      helper: 'Attempted, including subquestions',
       icon: ClipboardList,
       tone: 'questions',
     },
@@ -2502,32 +2577,6 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
     { label: 'Average Percentage', value: `${formatTwoDigit(overallPercentage)}%`, icon: Percent, tone: 'percentage' },
   ]
   const detailItems = isOverallAnalyticsView ? overallAnalyticsDetails : selectedStudentDetails
-  const renderSemiDonut = (value, label, color = '#2ecda3', className = '', tooltipItem = null) => {
-    const percentage = Math.max(0, Math.min(100, Number(value) || 0))
-    return (
-      <div
-        className={`assessment-result-semi-donut ${className}`}
-        onMouseEnter={tooltipItem ? () => setThinkingTooltip(tooltipItem) : undefined}
-        onFocus={tooltipItem ? () => setThinkingTooltip(tooltipItem) : undefined}
-        tabIndex={tooltipItem ? 0 : undefined}
-      >
-        <svg viewBox="0 0 220 128" role="img" aria-label={`${label} ${percentage}%`}>
-          <path d="M 28 110 A 82 82 0 0 1 192 110" pathLength="100" className="is-track" />
-          <path
-            d="M 28 110 A 82 82 0 0 1 192 110"
-            pathLength="100"
-            className="is-value"
-            style={{ strokeDasharray: `${percentage} 100`, stroke: color }}
-          />
-        </svg>
-        <span>
-          <strong style={{ color }}>{percentage}%</strong>
-          <em>{label}</em>
-        </span>
-      </div>
-    )
-  }
-
   const renderMasteryRingChart = (series) => {
     const size = 260
     const center = size / 2
@@ -3091,7 +3140,7 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
       }
 
       return (
-        <article key={detailKey} className={`single-question-review-row ${resultMeta.isCorrect ? 'is-correct' : 'is-incorrect'}`}>
+        <article key={detailKey} className={`single-question-review-row ${resultMeta.isCorrect ? 'is-correct' : resultMeta.status === 'Incorrect' ? 'is-incorrect' : 'is-neutral'}`}>
           <button type="button" className="single-question-review-main" onClick={toggleDetails} aria-expanded={isExpanded}>
             <span className="single-question-review-number">{String(displayNumber).padStart(2, '0')}</span>
             <span className="single-question-review-title">
@@ -3099,8 +3148,8 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
               <small>{isDescriptive ? getSummaryTypeLabel(question?.type) : 'MCQ'} / Max mark {formatTwoDigit(resultMeta.maxMarks)}</small>
             </span>
             <span className="single-question-review-score mono">{formatDecimal(resultMeta.obtainedMarks)} / {formatTwoDigit(resultMeta.maxMarks)}</span>
-            <span className={`single-question-review-status ${resultMeta.isCorrect ? 'is-correct' : 'is-incorrect'}`}>{resultMeta.isCorrect ? 'Correct' : 'Incorrect'}</span>
-            <span className={`single-question-review-threshold ${resultMeta.thresholdAchieved ? 'is-achieved' : 'is-not-achieved'}`}>{resultMeta.thresholdAchieved ? 'Threshold Meet' : 'Below Threshold'}</span>
+            <span className={`single-question-review-status ${resultMeta.isCorrect ? 'is-correct' : resultMeta.status === 'Incorrect' ? 'is-incorrect' : 'is-neutral'}`}>{resultMeta.status}</span>
+            <span className={`single-question-review-threshold ${resultMeta.thresholdAchieved ? 'is-achieved' : 'is-not-achieved'}`}>{resultMeta.status === 'Pending' ? 'Pending' : resultMeta.thresholdAchieved ? 'Threshold met' : 'Below threshold'}</span>
             <ChevronDown size={16} strokeWidth={2.4} className={isExpanded ? 'is-open' : ''} />
           </button>
           {isExpanded ? (
@@ -3115,7 +3164,7 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
                     <div className="single-result-response-part-head">
                       <strong>{descriptiveSections(question).length ? `${String.fromCharCode(97 + index)}. ${getQuestionText(item.item)}` : 'Your answer'}</strong>
                       <span className="mono">{formatDecimal(meta.obtainedMarks)} / {maximum}</span>
-                      <span className={`single-question-review-status ${meta.thresholdAchieved ? 'is-correct' : 'is-incorrect'}`}>{meta.thresholdAchieved ? 'Correct - Threshold Meet' : 'Incorrect - Below Threshold'}</span>
+                      <span className={`single-question-review-status ${meta.thresholdAchieved ? 'is-correct' : 'is-incorrect'}`}>{studentQuestionStatus([activeQuestionEvaluationState[item.key]], meta.obtainedMarks, maximum)} ? {meta.thresholdAchieved ? 'Threshold met' : 'Below threshold'}</span>
                     </div>
                     <SubmittedDescriptiveAnswer answer={responses[item.key]} submitted={attempt.isDescriptiveSubmitted || attempt.isAssessmentSubmitted} label="Student answer" />
                     {getAnswerKeyText(item.item) && <div className="single-result-response-key">{renderDescriptiveAnswerKeyContent(item.item)}</div>}
@@ -3187,9 +3236,11 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
 
   const renderSingleStudentLearningAnalytics = () => {
     return (
-      <section className="single-student-learning" aria-label="Single student learning analytics">
+      <section className="single-student-learning" aria-label="Assessment question coverage">
         <AssessmentAnalyticsGraphGrid
           tagAnalytics={studentResultTagAnalytics}
+          coverage
+          showCategoryCoverage
           bloomThresholds={thresholdConfig.bloomsThresholds}
           swapFunctionSkillVisuals
         />
@@ -3272,7 +3323,7 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
     if (!selectedStudent) return
     if (isMyAssessmentStudentResult) return
     const matchedRow = normalizedRows.find((row) => row.id === selectedStudent.id)
-    const isAbsentSelected = matchedRow?.isAbsent || selectedStudent.attendance === 'A' || selectedStudent.attendanceStatus === 'Absent'
+    const isAbsentSelected = matchedRow ? matchedRow.isAbsent : normalizeEvaluationAttendance(selectedStudent.attendance || selectedStudent.attendanceStatus) === 'A'
     if (!isAbsentSelected) return
 
     window.sessionStorage.removeItem(ASSESSMENT_EVALUATION_STUDENT_KEY)
@@ -3282,37 +3333,31 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
   }, [isMyAssessmentStudentResult, normalizedRows, onAlert, onNavigate, selectedStudent])
 
   useEffect(() => {
-    if (isStudentResultView) return
+    if (isStudentResultView || isEvaluationLocked) return
     if (!selectedStudent) return
     const studentId = selectedStudent.id
     const nextStatus = selectedStudentEvaluationStatus
 
-    setStudentEvaluationStatuses((current) => {
-      const currentRecord = current[studentId] || {}
-      const nextMarkedEvaluated = nextStatus === 'Completed' ? Boolean(currentRecord.markedEvaluated) : false
-      if (currentRecord.status === nextStatus && Boolean(currentRecord.markedEvaluated) === nextMarkedEvaluated) return current
-      const nextStatuses = {
-        ...current,
-        [studentId]: {
-          ...currentRecord,
-          status: nextStatus,
-          markedEvaluated: nextMarkedEvaluated,
-          updatedAt: new Date().toISOString(),
-        },
-      }
-      writeStorageObject(getStudentEvaluationStatusStorageKey(assessment), nextStatuses)
-      return nextStatuses
-    })
-
-    if (selectedStudent.evaluationStatus !== nextStatus) {
-      const nextStudent = { ...selectedStudent, evaluationStatus: nextStatus }
-      window.sessionStorage.setItem(ASSESSMENT_EVALUATION_STUDENT_KEY, JSON.stringify(nextStudent))
-      setSelectedStudent(nextStudent)
+    const currentRecord = studentEvaluationStatuses[studentId] || {}
+    const nextMarkedEvaluated = nextStatus === 'Completed' ? Boolean(currentRecord.markedEvaluated) : false
+    if (currentRecord.status === nextStatus && Boolean(currentRecord.markedEvaluated) === nextMarkedEvaluated && selectedStudent.evaluationStatus === nextStatus) return
+    const nextStatuses = { ...studentEvaluationStatuses, [studentId]: { ...currentRecord, status: nextStatus, markedEvaluated: nextMarkedEvaluated, updatedAt: new Date().toISOString() } }
+    const nextStudent = { ...selectedStudent, evaluationStatus: nextStatus }
+    try {
+      saveEvaluationTransaction([
+        { storage: window.localStorage, key: getStudentEvaluationStatusStorageKey(assessment), value: nextStatuses },
+        { storage: window.sessionStorage, key: ASSESSMENT_EVALUATION_STUDENT_KEY, value: nextStudent },
+      ])
+    } catch {
+      onAlert?.({ tone: 'warning', message: 'Evaluation status could not be saved. Please retry.' })
+      return
     }
-  }, [assessment, isStudentResultView, selectedStudent, selectedStudentEvaluationStatus])
+    setStudentEvaluationStatuses(nextStatuses)
+    if (selectedStudent.evaluationStatus !== nextStatus) setSelectedStudent(nextStudent)
+  }, [assessment, isStudentResultView, isEvaluationLocked, onAlert, selectedStudent, selectedStudentEvaluationStatus, studentEvaluationStatuses])
 
   useEffect(() => {
-    if (isStudentResultView) return
+    if (isStudentResultView || isEvaluationLocked) return
     if (!selectedStudent || isOffline || !mcqQuestions.length) return
     const automation = getAssessmentAutomation(assessment?.setup || assessment || {}, { hasMcq: true, hasDescriptive: false })
     if (!automation.rows[0].evaluation) return
@@ -3340,7 +3385,7 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
 
     if (!Object.keys(autoResults).length) return
     saveQuestionEvaluationState((current) => ({ ...autoResults, ...current }))
-  }, [assessment, selectedStudent, isOffline, assessmentQuestions, questionEvaluationState, isStudentResultView])
+  }, [assessment, selectedStudent, isOffline, assessmentQuestions, questionEvaluationState, isStudentResultView, isEvaluationLocked])
 
   if (isMyAssessmentStudentResult) {
     const result = getStudentReleasedResult(assessment, selectedStudent?.id)
@@ -3352,34 +3397,66 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
   }
 
   if (isOverallAnalyticsView) {
-    const overallDashboardQuestions = assessmentQuestions.map((question, index) => {
-      const isDescriptive = isDescriptiveQuestionType(question?.type)
-      const competencyValues = getTagValues(question?.competencies?.length ? question.competencies : question?.competency)
-      const thinkingValues = getTagValues(question?.thinkingLevel)
-      const statKeys = getQuestionStatKeys(question, index)
-      const stats = statKeys.map((key) => overallQuestionStats[key]).filter(Boolean)
-      const averageMarks = stats.reduce((total, stat) => total + (stat.averageMarks || 0), 0)
-      const maximumMarks = stats.reduce((total, stat) => total + (stat.maxMarks || 0), 0)
-      const evaluatedCount = stats.reduce((highest, stat) => Math.max(highest, stat.evaluatedCount || 0), 0)
-      const loaCount = stats.length
-        ? Math.round(stats.reduce((total, stat) => total + (stat.loaCount || 0), 0) / stats.length)
-        : 0
-
-      return {
-        id: getQuestionKey(question, `overall-question-${index + 1}`),
-        title: getQuestionText(question),
-        typeKey: isDescriptive ? 'descriptive' : 'mcq',
-        typeLabel: isDescriptive ? getSummaryTypeLabel(question?.type) : 'MCQ',
-        competency: competencyValues.join(', '),
-        thinking: thinkingValues.join(', '),
-        marks: getQuestionMarksTotal(question) || 0,
-        classAverageMarks: averageMarks,
-        classAveragePercentage: maximumMarks ? Math.round((averageMarks / maximumMarks) * 100) : 0,
-        loaCount,
-        evaluatedCount,
-        loaPercentage: evaluatedCount ? Math.round((loaCount / evaluatedCount) * 100) : 0,
+    const eligibleStates = normalizedRows.filter(row => !row.isAbsent).map(row => readStorageObject(getStudentQuestionEvaluationStorageKey(assessment, row)))
+    const unitsFor = (question, index) => {
+      if (isDescriptiveQuestionType(question?.type) && descriptiveInputEnabled(assessment)) {
+        return descriptiveResponseItems(question, descriptiveQuestions.indexOf(question)).map(({ key, item }) => ({ key, maxMarks: getQuestionMarksTotal(item) || parseMarksValue(item.marks) }))
       }
+      return getQuestionStatKeys(question, index).map(key => ({ key, maxMarks: overallQuestionStats[key]?.maxMarks ?? getQuestionMarksTotal(question) }))
+    }
+    const questionSections = previewSectionGroups.map((section, sectionIndex) => {
+      const units = section.questions.flatMap(unitsFor)
+      const cohort = eligibleStates.filter(state => getEvaluatedScores(units, [state]).length)
+      const questions = section.questions.map((question, index) => {
+        const questionUnits = unitsFor(question, index)
+        const scores = getEvaluatedScores(questionUnits, cohort)
+        const summary = getSectionScoreSummary(questionUnits, cohort)
+        const marks = questionUnits.reduce((total, unit) => total + unit.maxMarks, 0)
+        const loaCount = scores.filter(score => marks > 0 && score >= marks * getQuestionThresholdPercent(question) / 100).length
+        return {
+          id: getQuestionKey(question, `overall-${sectionIndex}-${index}`), title: getQuestionText(question),
+          typeLabel: isDescriptiveQuestionType(question.type) ? getSummaryTypeLabel(question.type) : 'MCQ',
+          competency: getTagValues(question.competencies?.length ? question.competencies : question.competency).join(', '),
+          thinking: getTagValues(question.thinkingLevel).join(', '), marks,
+          classAverageMarks: summary.averageMarks,
+          classAveragePercentage: summary.averageMarks !== null && marks ? Math.round(summary.averageMarks / marks * 100) : null,
+          evaluatedCount: scores.length, loaCount, loaPercentage: scores.length ? Math.round(loaCount / scores.length * 100) : null,
+        }
+      })
+      return { key: section.key || String(sectionIndex), title: section.title, questions,
+        totalMarks: units.reduce((sum, unit) => sum + unit.maxMarks, 0), ...getSectionScoreSummary(units, eligibleStates) }
     })
+    const overallDashboardQuestions = questionSections.flatMap(section => section.questions)
+    const attainmentByTab = Object.fromEntries(overallAttainmentTabs.map(tab => {
+      const groups = new Map()
+      previewSectionGroups.forEach(section => section.questions.forEach((question, index) => {
+        getOverallQuestionGroupValues(question, tab.key, index).forEach(name => groups.set(name, [...(groups.get(name) || []), ...unitsFor(question, index)]))
+      }))
+      return [tab.key, [...groups].map(([name, units]) => {
+        const uniqueUnits = [...new Map(units.map(unit => [unit.key, unit])).values()]
+        const summary = getSectionScoreSummary(uniqueUnits, eligibleStates)
+        const maxMarks = uniqueUnits.reduce((sum, unit) => sum + unit.maxMarks, 0)
+        const percentage = summary.averageMarks !== null && maxMarks ? Math.round(summary.averageMarks / maxMarks * 100) : null
+        return { name, ...summary, maxMarks, percentage, level: getAnalyticsLevel(percentage, thresholdConfig.attainmentLevels) }
+      })]
+    }))
+    const downloadAnalytics = async (format = 'excel') => {
+      const report = [['Assessment', assessmentName], ['Student ID', 'Name', 'Status', 'Marks', 'Percentage'],
+        ...normalizedRows.map(row => [row.id, row.name, row.evalStatus, row.evalStatus === 'Completed' ? row.obtainedMarks : null, row.evalStatus === 'Completed' ? row.percentage : null]),
+        [], ['Section', 'Questions', 'Max marks', 'Class average', 'Average %', 'Evaluated students', 'Eligible students'],
+        ...questionSections.map(section => [section.title, section.questions.length, section.totalMarks, section.averageMarks, section.averageMarks !== null && section.totalMarks ? Math.round(section.averageMarks / section.totalMarks * 100) : null, section.evaluatedCount, section.eligibleCount]),
+        [], ['Section', 'Question', 'Type', 'Max marks', 'Class average', 'Average %', 'Students attained', 'Evaluated students', 'Attainment %'],
+        ...questionSections.flatMap(section => section.questions.map(q => [section.title, q.title, q.typeLabel, q.marks, q.classAverageMarks, q.classAveragePercentage, q.evaluatedCount ? q.loaCount : null, q.evaluatedCount, q.loaPercentage])),
+        [], ['Grouping', 'Name', 'Class average', 'Max marks', 'Percentage', 'Level', 'Evaluated students'],
+        ...overallAttainmentTabs.flatMap(tab => attainmentByTab[tab.key].map(row => [tab.label, row.name, row.averageMarks, row.maxMarks, row.percentage, row.level, row.evaluatedCount]))]
+      if (format === 'pdf') {
+        const { downloadAssessmentReportPdf } = await import('../services/assessmentReportPdf')
+        await downloadAssessmentReportPdf(report, assessmentName, ['Students', 'Section summary', 'Question analysis', 'Attainment'], 'analytics')
+      } else {
+        const { downloadAnalyticsWorkbook } = await import('../services/assessmentAnalyticsWorkbook')
+        await downloadAnalyticsWorkbook(report, assessmentName)
+      }
+    }
 
     return (
       <AssessmentOverallAnalyticsDashboard
@@ -3392,7 +3469,7 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
         onToggleTheme={onToggleTheme}
         onExit={exitToEvaluationTab}
         onBack={backToStudentList}
-        onDownload={downloadEvaluationExcel}
+        onDownload={downloadAnalytics}
         rows={normalizedRows}
         questionSummary={questionSummary}
         overallPercentage={overallPercentage}
@@ -3402,11 +3479,20 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
         attainmentTabs={overallAttainmentTabs}
         attainmentTab={overallAnalyticsTab}
         onAttainmentTabChange={setOverallAnalyticsTab}
-        attainmentRows={overallAttainmentRows}
+        attainmentRows={attainmentByTab[overallAnalyticsTab]}
         questions={overallDashboardQuestions}
+        questionSections={questionSections}
         onOpenStudent={(row) => openStudentResult(row, 'overall-analytics')}
       />
     )
+  }
+
+  if (isStudentResultView && (!resultStudent || normalizedRows.find(row => row.id === resultStudent.id)?.evalStatus !== 'Completed'
+    || mcqScoringSummary.evaluated + descriptiveScoringSummary.evaluated !== studentScoringSummary.total || !studentScoringSummary.total)) {
+    return <section className="assessment-create-placeholder" role="status">
+      <h2>Result pending</h2><p>The completed result will be available after all scored items have been evaluated.</p>
+      <button type="button" className="tool-btn green" onClick={backToStudentList}>Back</button>
+    </section>
   }
 
   if (isStudentResultView && resultStudent) {
@@ -3475,7 +3561,7 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
                 </article>
               ))}
             </div>
-            <button type="button" className="single-student-download" onClick={downloadStudentResultPdf} aria-label="Download student result" title="Download student result">
+            <button type="button" className="single-student-download" onClick={downloadStudentResultPdf} disabled={studentResultDownloading} aria-busy={studentResultDownloading} aria-label={studentResultDownloading ? "Preparing result PDF" : "Download student result PDF"} title="Download student result">
               <Download size={15} strokeWidth={2.4} />
             </button>
           </section>
@@ -3502,7 +3588,7 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
                 <p className="assessment-student-evaluation-subtitle">
                   <span>{selectedStudent.id}</span>
                   <span className="assessment-student-evaluation-divider">/</span>
-                  <span>{selectedStudent.attendanceStatus || (selectedStudent.attendance === 'P' ? 'Present' : 'Absent')}</span>
+                  <span>{(currentStudentRow || selectedStudent).attendance === 'P' ? 'Present' : 'Absent'}</span>
                   {view !== 'student' && <>
                     <span className="assessment-student-evaluation-divider">/</span>
                     <strong className={selectedStudentEvaluationStatus === 'Completed' ? 'is-completed' : 'is-not-completed'}>{selectedStudentEvaluationStatus}</strong>
@@ -3517,10 +3603,7 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
               </button>
             ) : isOverallAnalyticsView ? (
               <div className="assessment-overall-head-actions">
-                <button type="button" className="assessment-overall-download-btn" onClick={downloadEvaluationExcel}>
-                  <Download size={15} strokeWidth={2.4} />
-                  Download Excel
-                </button>
+                <ReportDownloadMenu className="assessment-overall-download-btn" onDownload={downloadEvaluationExcel} />
                 <form className="assessment-overall-student-search" onSubmit={handleOverallStudentSearchSubmit}>
                   <Search size={15} strokeWidth={2.4} aria-hidden="true" />
                   <input
@@ -3973,7 +4056,7 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
             </div>
           </div>
           <div className="assessment-evaluation-toolbar-actions">
-            <button type="button" className="assessment-evaluation-threshold-btn" onClick={openThresholdConfirm}>
+            <button type="button" className="assessment-evaluation-threshold-btn" onClick={openThresholdConfirm} disabled={isEvaluationLocked}>
               <Percent size={15} strokeWidth={2.4} />
               Threshold Configuration
             </button>
@@ -3993,7 +4076,7 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
                 <th>{sortLabel('status', 'Eval. Status')}</th>
                 <th>MCQ</th>
                 <th>Descriptive</th>
-                <th>Attempted Ques</th>
+                <th title="Counts separately scored questions and subquestions">Attempted items</th>
                 <th>{sortLabel('maxMark', 'Max Mark')}</th>
                 <th>Obt. Marks</th>
                 <th>Percentage</th>
@@ -4019,7 +4102,7 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
                             aria-label={`Mark ${row.name} present`}
                             aria-pressed={row.attendance === 'P'}
                             title="Present"
-                            disabled={evalStatus === 'Completed'}
+                            disabled={isEvaluationLocked || evalStatus === 'Completed'}
                           >
                             P
                           </button>
@@ -4030,7 +4113,7 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
                             aria-label={`Mark ${row.name} absent`}
                             aria-pressed={row.attendance === 'A'}
                             title="Absent"
-                            disabled={evalStatus === 'Completed'}
+                            disabled={isEvaluationLocked || evalStatus === 'Completed'}
                           >
                             A
                           </button>
@@ -4063,7 +4146,7 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
                           aria-label={`Edit evaluation for ${row.name}`}
                           title={canUseCompletedActions ? 'Edit Evaluation' : 'Available after completion'}
                           data-tooltip={canUseCompletedActions ? 'Edit Evaluation' : undefined}
-                          disabled={!canUseCompletedActions}
+                          disabled={isEvaluationLocked || !canUseCompletedActions}
                         >
                           <Pencil size={14} strokeWidth={2.4} />
                         </button>}
@@ -4096,10 +4179,7 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
         </div>
         {assessment.resultApproval?.remarks && <p role="status"><strong>Result review remarks:</strong> {assessment.resultApproval.remarks}</p>}
         <footer className="assessment-evaluation-table-footer">
-          <button type="button" className="assessment-evaluation-floating-btn is-download" onClick={downloadEvaluationExcel}>
-            <Download size={15} strokeWidth={2.4} />
-            Download Excel
-          </button>
+          <ReportDownloadMenu className="assessment-evaluation-floating-btn is-download" onDownload={downloadEvaluationExcel} />
         <div className="assessment-evaluation-floating-card" aria-label="Evaluation result actions">
 
           <button type="button" className="assessment-evaluation-floating-btn is-approval" onClick={sendEvaluationToApproval} disabled={resultActionsDisabled || !onSendToApproval} title={isResultReviewPending ? 'Results are awaiting review.' : undefined}>
@@ -4158,6 +4238,7 @@ export default function AssessmentEvaluationPage({ onNavigate, onAlert, onSendTo
               </button>
             </header>
 
+            {thresholdError && <p role="alert" className="assessment-threshold-error">{thresholdError}</p>}
             <div className="assessment-threshold-config-grid">
               <section className="assessment-threshold-panel" aria-label="Attainment levels threshold">
                 <div className="assessment-threshold-panel-head">

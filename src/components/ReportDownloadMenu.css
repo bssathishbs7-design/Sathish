@@ -1,0 +1,10 @@
+.report-download { display: inline-flex; flex-direction: column; gap: var(--s-1); }
+.report-download-trigger { display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2); cursor: pointer; }
+.report-download-trigger:disabled { opacity: .6; cursor: wait; }
+.report-download-options { position: fixed; z-index: 10000; display: grid; min-width: 184px; padding: var(--s-1); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-card); box-shadow: var(--shadow-md); }
+.report-download-options button { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-3); border: 0; border-radius: var(--r-sm); background: var(--surface-card); color: var(--text-body); font: 500 13px/1.5 var(--f-body, sans-serif); text-align: left; cursor: pointer; }
+.report-download-options button:hover { background: var(--surface-mist); }
+.report-download-options button:focus-visible { outline: 2px solid var(--forest); outline-offset: -2px; }
+.report-download-options button:active,.report-download-trigger:active { transform: translateY(1px); transition: none; }
+.report-download-error { color: var(--danger-ink); font-size: 12px; }
+@media(prefers-reduced-motion:reduce) { .report-download-options button:active,.report-download-trigger:active { transform: none; } }
